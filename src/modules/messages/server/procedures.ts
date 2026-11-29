@@ -32,6 +32,17 @@ export const messagesRouter = createTRPCRouter({
                 fragment: true,
             },
         });
+        // A stuck build is noticed while someone is watching it (this query is
+        // polled), so the cleanup cron can run rarely and let the database sleep.
+        const { isStalled, stopStalledBuilds } = await import("@/inngest/cleanup-thinking");
+        if (messages.some((m) => m.type === "THINKING" && isStalled(m))) {
+            await stopStalledBuilds(Date.now(), input.projectId);
+            return prisma.message.findMany({
+                where: { projectId: input.projectId, project: { userId: ctx.auth.userId } },
+                orderBy: { updatedAt: "asc" },
+                include: { fragment: true },
+            });
+        }
         return messages;
     }),
     create: protectedProcedure

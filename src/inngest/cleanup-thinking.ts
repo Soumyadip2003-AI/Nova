@@ -18,10 +18,16 @@ export const MAX_BUILD_MS = 45 * 60 * 1000;
  * large build on GPT-6.2 Sol or Astra that was still working was killed, shown
  * as "took too long", left running in the background and not refunded.
  */
-export async function stopStalledBuilds(now = Date.now()) {
+/** True when a thinking message has stopped making progress (see STALL_MS, MAX_BUILD_MS). */
+export function isStalled(m: { updatedAt: Date; createdAt: Date }, now = Date.now()) {
+  return m.updatedAt.getTime() < now - STALL_MS || m.createdAt.getTime() < now - MAX_BUILD_MS;
+}
+
+export async function stopStalledBuilds(now = Date.now(), projectId?: string) {
   const stalled = await prisma.message.findMany({
     where: {
       type: "THINKING",
+      ...(projectId ? { projectId } : {}),
       OR: [
         { updatedAt: { lt: new Date(now - STALL_MS) } },
         { createdAt: { lt: new Date(now - MAX_BUILD_MS) } },
@@ -56,7 +62,11 @@ export const cleanupOrphanedThinkingMessages = inngest.createFunction(
     id: "cleanup-orphaned-thinking",
     name: "Cleanup Orphaned Thinking Messages"
   },
-  { cron: "*/5 * * * *" }, // Run every 5 minutes
+  // Hourly backstop. Every 5 minutes kept the Neon database from ever pausing
+  // (it pauses after 5 idle minutes), which used up the free plan's compute
+  // hours and took the whole site down. Projects someone is looking at are
+  // checked on each message fetch instead (messages.getMany).
+  { cron: "0 * * * *" },
   async ({ step }) => {
     // Preview deployments get their own Inngest branch environment, each with
     // its own copy of this cron, but they share the production database. Old
