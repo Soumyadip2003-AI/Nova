@@ -62,11 +62,12 @@ export const cleanupOrphanedThinkingMessages = inngest.createFunction(
     id: "cleanup-orphaned-thinking",
     name: "Cleanup Orphaned Thinking Messages"
   },
-  // Hourly backstop. Every 5 minutes kept the Neon database from ever pausing
+  // Backstop every 6 hours (refunds for builds nobody is watching are not
+  // urgent). Every 5 minutes kept the Neon database from ever pausing
   // (it pauses after 5 idle minutes), which used up the free plan's compute
   // hours and took the whole site down. Projects someone is looking at are
   // checked on each message fetch instead (messages.getMany).
-  { cron: "0 * * * *" },
+  { cron: "0 */6 * * *" },
   async ({ step }) => {
     // Preview deployments get their own Inngest branch environment, each with
     // its own copy of this cron, but they share the production database. Old
