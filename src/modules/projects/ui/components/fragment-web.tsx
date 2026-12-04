@@ -22,10 +22,12 @@ export function FragmentWeb({ data }: Props) {
     // The URL changes when a stopped preview is started again.
     const [url, setUrl] = useState(data.sandboxUrl);
     const [fragmentKey, setFragmentKey] = useState(0);
-    // Sandboxes stop after a few minutes; check, and re-check every minute.
+    // Sandboxes stop after a few minutes: check when the preview opens and when
+    // the tab regains focus. (A check every minute kept the database awake.)
     const alive = useQuery({
         ...trpc.projects.previewAlive.queryOptions({ fragmentId: data.id }),
-        refetchInterval: 60_000,
+        refetchOnWindowFocus: true,
+        staleTime: 60_000,
     });
     const isStopped = alive.data?.alive === false;
     const restart = useMutation(trpc.projects.restartPreview.mutationOptions({

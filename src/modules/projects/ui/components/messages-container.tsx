@@ -25,13 +25,16 @@ export const MessagesContainer = ({ projectId, activeFragment, setActiveFragment
         ...trpc.messages.getMany.queryOptions({
             projectId: projectId,
         }),
+        // Poll only while a build or answer is on its way. Polling an idle
+        // project every 3s kept the Neon database from ever pausing and used
+        // up its free compute hours; sending a message refreshes the list.
         refetchInterval: (query) => {
             const data = query.state.data;
-            if (!data) return 500;
+            if (!data) return 1500;
             const hasThinking = data.some((msg) => msg.type === "THINKING");
             const lastMessage = data[data.length - 1];
             const isLastMessageUser = lastMessage?.role === "USER";
-            return (hasThinking || isLastMessageUser) ? 500 : 3000;
+            return (hasThinking || isLastMessageUser) ? 1500 : false;
         },
         refetchOnWindowFocus: true,
         staleTime: 0,

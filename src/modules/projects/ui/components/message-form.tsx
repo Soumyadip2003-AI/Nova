@@ -45,12 +45,16 @@ export const MessageForm = ({ projectId, isThinking = false, onCancelThinking }:
         trpc.projects.getOne.queryOptions({ id: projectId })
     );
 
-    // Always poll usage status every 5 seconds to catch credit updates
-    // Credits are consumed asynchronously in the background, so we need continuous polling
+    // Credits change while a build runs (charged at the start, maybe refunded
+    // at the end): poll only then. Always polling kept the database awake.
     const { data: usage } = useQuery({
         ...trpc.usage.status.queryOptions(),
-        refetchInterval: 5000, // Poll every 5s to catch async credit consumption
+        refetchInterval: isThinking ? 5000 : false,
     });
+    // One last refresh when a build ends, to show a refund.
+    useEffect(() => {
+        if (!isThinking) queryClient.invalidateQueries(trpc.usage.status.queryOptions());
+    }, [isThinking, queryClient, trpc]);
     const showUsage = !!usage;
 
     // Model update mutation
