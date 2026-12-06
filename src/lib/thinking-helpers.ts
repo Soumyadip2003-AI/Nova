@@ -8,6 +8,7 @@ export enum ThinkingErrorType {
     AGENT_TIMEOUT = "AGENT_TIMEOUT",
     AGENT_ERROR = "AGENT_ERROR",
     CANCELLED = "CANCELLED",
+    NO_CREDITS = "NO_CREDITS",
     UNKNOWN = "UNKNOWN"
 }
 
@@ -21,6 +22,8 @@ export const ERROR_MESSAGES: Record<ThinkingErrorType, (details?: string) => str
         details ? `An error occurred: ${details}` : "An error occurred while processing your request. Please try again.",
     [ThinkingErrorType.CANCELLED]: () =>
         "Stopped. This build was cancelled.",
+    [ThinkingErrorType.NO_CREDITS]: () =>
+        "This build did not start: your last credit went to another build that started at the same moment. Nothing was charged. Your credits renew on the date under the message box, or go Pro for 100 a month.",
     [ThinkingErrorType.UNKNOWN]: () =>
         "Something went wrong. Please try again."
 };

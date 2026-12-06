@@ -1,12 +1,15 @@
 import { prisma } from "./db";
 import { auth } from "@clerk/nextjs/server";
-import { UserPlan } from "@/generated/prisma";
+import { UserPlan, type Usage } from "@/generated/prisma";
 
 // Plan configuration
 const FREE_POINTS = 5;  // Match Clerk pricing page (5 monthly credits)
 const PRO_POINTS = 100;
-const DURATION = 30 * 24 * 60 * 60 * 1000; // 30 days in ms
+const DURATION = 30 * 24 * 60 * 60 * 1000; // 30 days in ms: Free periods, and Pro when Clerk gives no billing date
 const GENERATION_COST = 1;
+// Builds one user may run at the same time. Credits are the monthly limit;
+// this keeps one account from flooding the sandboxes with parallel builds.
+export const MAX_PARALLEL_BUILDS = { FREE: 1, PRO: 3 } as const;
 
 export class InsufficientCreditsError extends Error {
     constructor() {
@@ -37,6 +40,79 @@ function checkProPlanFromHas(has: any): boolean {
     return false;
 }
 
+const ACTIVE_ITEM = new Set(["active", "past_due", "upcoming"]);
+
+/**
+ * The user's Pro subscription as Clerk Billing records it: whether it is
+ * active, and when the paid period ends. null when Clerk cannot be asked (a
+ * network or API error): callers then leave the stored plan as it is, so an
+ * outage never downgrades a paying user.
+ */
+async function clerkPro(userId: string): Promise<{ pro: boolean; periodEnd: Date | null } | null> {
+    try {
+        const { clerkClient } = await import("@clerk/nextjs/server");
+        const subscription = await (await clerkClient()).billing.getUserBillingSubscription(userId);
+        const item = subscription.subscriptionItems.find((i) =>
+            ACTIVE_ITEM.has(i.status) && /pro/i.test(`${i.plan?.slug ?? ""} ${i.plan?.name ?? ""}`));
+        return { pro: !!item, periodEnd: item?.periodEnd ? new Date(item.periodEnd) : null };
+    } catch (error) {
+        // No subscription at all is a definite "not Pro".
+        if ((error as { status?: number })?.status === 404) return { pro: false, periodEnd: null };
+        console.error(`Could not read the Clerk subscription of ${userId}:`, error);
+        return null;
+    }
+}
+
+/** When a new Pro period ends: Clerk's billing date if it has one in the future, else 30 days. */
+function proPeriodEnd(periodEnd: Date | null | undefined, now = new Date()): Date {
+    return periodEnd && periodEnd > now ? periodEnd : new Date(now.getTime() + DURATION);
+}
+
+/** The user's usage row, created with a Free allowance on first use. */
+async function findOrCreateUsage(userId: string): Promise<Usage> {
+    const existing = await prisma.usage.findUnique({ where: { key: userId } });
+    if (existing) return existing;
+    return prisma.usage.upsert({
+        where: { key: userId },
+        update: {},
+        create: { key: userId, points: FREE_POINTS, expire: new Date(Date.now() + DURATION), plan: UserPlan.FREE },
+    });
+}
+
+/**
+ * Starts a new credit period when the old one has ended.
+ *
+ * Pro is confirmed with Clerk first: downgrades used to arrive only by
+ * webhook, so a missed cancellation kept a user on Pro, refilled to 100 every
+ * month, for good. Confirmed Pro periods end on Clerk's billing date, so
+ * credits refill when the user is billed.
+ *
+ * Compare-and-set on the old expiry: two requests that both see the period
+ * ended renew it once (each used to reset it, which could undo a charge).
+ */
+async function renewIfExpired(usage: Usage): Promise<Usage> {
+    const now = new Date();
+    if (usage.expire >= now) return usage;
+
+    let plan = usage.plan;
+    let expire = new Date(now.getTime() + DURATION);
+    if (plan === UserPlan.PRO) {
+        const clerk = await clerkPro(usage.key);
+        if (clerk && !clerk.pro) plan = UserPlan.FREE;
+        else expire = proPeriodEnd(clerk?.periodEnd, now);
+    }
+
+    const { count } = await prisma.usage.updateMany({
+        where: { key: usage.key, expire: usage.expire },
+        data: { plan, points: getCreditsForPlan(plan), expire },
+    });
+    if (count) {
+        console.log(`User ${usage.key} renewed: ${getCreditsForPlan(plan)} credits on ${plan} until ${expire.toISOString()}`);
+    }
+    // Lost the race or not: the row now holds the current period.
+    return (await prisma.usage.findUnique({ where: { key: usage.key } })) ?? usage;
+}
+
 export async function consumeCredits() {
     const { userId } = await auth();
     if (!userId) {
@@ -53,46 +129,11 @@ export async function getUsageStatusForUser(userId: string) {
         throw new Error("User ID required");
     }
 
-    const now = new Date();
-    const resetDate = new Date(now.getTime() + DURATION);
-
-    // Get or create usage record
-    let usage = await prisma.usage.findUnique({
-        where: { key: userId },
-    });
-
-    // Use stored plan, default to FREE if not found
-    const plan = usage?.plan ?? UserPlan.FREE;
-    const planCredits = getCreditsForPlan(plan);
-
-    // If no record exists, create one
-    if (!usage) {
-        usage = await prisma.usage.create({
-            data: {
-                key: userId,
-                points: planCredits,
-                expire: resetDate,
-                plan: UserPlan.FREE,
-            },
-        });
-    }
-
-    // Check if expired and reset if needed
-    if (usage.expire < now) {
-        usage = await prisma.usage.update({
-            where: { key: userId },
-            data: {
-                points: planCredits,
-                expire: resetDate,
-                plan: plan,  // CRITICAL: Update plan on reset to stay in sync
-            },
-        });
-        console.log(`User ${userId} credits expired and reset to ${planCredits} credits with plan ${plan}`);
-    }
+    const usage = await renewIfExpired(await findOrCreateUsage(userId));
 
     return {
         points: usage.points,
-        limit: planCredits,
+        limit: getCreditsForPlan(usage.plan),
         resetDate: usage.expire,
         plan: usage.plan,
     };
@@ -104,42 +145,7 @@ export async function consumeCreditsForUser(userId: string) {
         throw new Error("Unauthorized");
     }
 
-    const now = new Date();
-    const resetDate = new Date(now.getTime() + DURATION);
-
-    // Get stored usage record which includes the plan
-    let usage = await prisma.usage.findUnique({
-        where: { key: userId },
-    });
-
-    // Use stored plan, default to FREE if not found
-    const plan = usage?.plan ?? UserPlan.FREE;
-    const planCredits = getCreditsForPlan(plan);
-
-    // If no record exists, create one
-    if (!usage) {
-        usage = await prisma.usage.create({
-            data: {
-                key: userId,
-                points: planCredits,
-                expire: resetDate,
-                plan: UserPlan.FREE,
-            },
-        });
-    }
-
-    // Check if expired and reset if needed
-    if (usage.expire < now) {
-        usage = await prisma.usage.update({
-            where: { key: userId },
-            data: {
-                points: planCredits,
-                expire: resetDate,
-                plan: plan,  // CRITICAL: Update plan on reset to stay in sync
-            },
-        });
-        console.log(`User ${userId} credits expired and reset to ${planCredits} credits with plan ${plan}`);
-    }
+    await renewIfExpired(await findOrCreateUsage(userId));
 
     // ATOMIC OPERATION: Decrement credits with database-level protection
     // Database has CHECK constraint (points >= 0) to prevent negative credits
@@ -188,77 +194,23 @@ export async function getUsageStatus() {
         throw new Error("User not authenticated");
     }
 
-    const now = new Date();
-    const resetDate = new Date(now.getTime() + DURATION);
-
     try {
-        // Get or create usage record
-        let usage = await prisma.usage.findUnique({
-            where: { key: userId },
-        });
+        let usage = await findOrCreateUsage(userId);
 
-        // Check Clerk for real-time Pro status (in case webhook hasn't fired yet)
-        const clerkHasPro = checkProPlanFromHas(has);
-
-        // Determine plan: trust Clerk if it says Pro, otherwise use stored plan
-        let plan = usage?.plan ?? UserPlan.FREE;
-
-        // If Clerk says Pro but DB says Free, upgrade immediately
-        if (clerkHasPro && plan === UserPlan.FREE) {
-            plan = UserPlan.PRO;
-            console.log(`User ${userId} detected as Pro via Clerk, upgrading...`);
+        // Clerk's session says Pro but the database says Free: the upgrade
+        // webhook has not arrived yet. Upgrade now, with the full Pro allowance.
+        if (checkProPlanFromHas(has) && usage.plan === UserPlan.FREE) {
+            usage = await upgradeUserToPro(userId);
         }
 
-        const planCredits = getCreditsForPlan(plan);
-
-        // If no record exists, create one with plan-appropriate credits
-        if (!usage) {
-            usage = await prisma.usage.create({
-                data: {
-                    key: userId,
-                    points: planCredits,
-                    expire: resetDate,
-                    plan: plan,
-                },
-            });
-        }
-
-        // If user upgraded to Pro from Free, reset their credits to Pro level
-        // ONLY reset if they were previously on FREE plan, NOT just because points < planCredits
-        if (plan === UserPlan.PRO && usage.plan === UserPlan.FREE) {
-            usage = await prisma.usage.update({
-                where: { key: userId },
-                data: {
-                    plan: UserPlan.PRO,
-                    points: planCredits,
-                    expire: resetDate,
-                },
-            });
-            console.log(`User ${userId} upgraded from FREE to PRO with ${planCredits} credits`);
-        }
-
-        // Check if expired and reset if needed
-        if (usage.expire < now) {
-            usage = await prisma.usage.update({
-                where: { key: userId },
-                data: {
-                    points: planCredits,
-                    expire: resetDate,
-                    plan: plan,  // CRITICAL: Update plan on reset to stay in sync
-                },
-            });
-            console.log(`User ${userId} credits expired and reset to ${planCredits} credits with plan ${plan}`);
-        }
-
-        // Calculate time until reset
-        const msBeforeNext = usage.expire.getTime() - now.getTime();
+        usage = await renewIfExpired(usage);
 
         return {
             remainingPoints: usage.points,
-            msBeforeNext: Math.max(0, msBeforeNext),
-            consumedPoints: planCredits - usage.points,
-            plan: plan === UserPlan.PRO ? "PRO" as const : "FREE" as const,
-            totalCredits: planCredits,
+            msBeforeNext: Math.max(0, usage.expire.getTime() - Date.now()),
+            consumedPoints: getCreditsForPlan(usage.plan) - usage.points,
+            plan: usage.plan === UserPlan.PRO ? "PRO" as const : "FREE" as const,
+            totalCredits: getCreditsForPlan(usage.plan),
         };
     } catch (error) {
         console.error("getUsageStatus error:", error);
@@ -270,6 +222,34 @@ export async function getUsageStatus() {
             totalCredits: FREE_POINTS,
         };
     }
+}
+
+/**
+ * Why a new build may not start now, or null when it may. Builds already
+ * running are capped per plan; credits are charged when a build starts.
+ * Stuck builds (no progress for STALL_MS) do not count, so one never blocks
+ * every other project.
+ */
+export async function buildBlockReason(
+    userId: string,
+    status: { remainingPoints: number; plan: "PRO" | "FREE" },
+): Promise<{ code: "TOO_MANY_REQUESTS" | "PRECONDITION_FAILED"; message: string } | null> {
+    if (status.remainingPoints < 1) {
+        return { code: "TOO_MANY_REQUESTS", message: "You have run out of credits" };
+    }
+    // Imported here: cleanup-thinking imports this module (refunds).
+    const { STALL_MS } = await import("@/inngest/cleanup-thinking");
+    const max = MAX_PARALLEL_BUILDS[status.plan];
+    const running = await prisma.message.count({
+        where: { type: "THINKING", updatedAt: { gte: new Date(Date.now() - STALL_MS) }, project: { userId } },
+    });
+    if (running < max) return null;
+    return {
+        code: "PRECONDITION_FAILED",
+        message: max === 1
+            ? "A build is already running. Send this again when it finishes, or go Pro to run 3 at once."
+            : `You already have ${running} builds running, the most at once. Send this again when one finishes.`,
+    };
 }
 
 // Get subscription status
@@ -287,10 +267,11 @@ export async function getSubscriptionStatus() {
     };
 }
 
-// Manual upgrade function - call this to upgrade a user to Pro
+// Upgrade a user to Pro; the new period ends on Clerk's billing date when it has one.
 export async function upgradeUserToPro(userId: string) {
-    const usage = await ensureUserPlan(userId, UserPlan.PRO);
-    console.log(`Manually upgraded user ${userId} to Pro with ${PRO_POINTS} credits`);
+    const clerk = await clerkPro(userId);
+    const usage = await ensureUserPlan(userId, UserPlan.PRO, proPeriodEnd(clerk?.periodEnd));
+    console.log(`Upgraded user ${userId} to Pro with ${PRO_POINTS} credits until ${usage.expire.toISOString()}`);
     return usage;
 }
 
@@ -325,13 +306,12 @@ export async function setUserPlan(userId: string, plan: UserPlan) {
     });
 }
 
-export async function ensureUserPlan(userId: string, plan: UserPlan) {
+export async function ensureUserPlan(userId: string, plan: UserPlan, expire?: Date) {
     if (!userId) {
         throw new Error("User ID required");
     }
 
-    const now = new Date();
-    const resetDate = new Date(now.getTime() + DURATION);
+    const resetDate = expire ?? new Date(Date.now() + DURATION);
     const planCredits = getCreditsForPlan(plan);
 
     const usage = await prisma.usage.findUnique({
@@ -360,32 +340,25 @@ export async function ensureUserPlan(userId: string, plan: UserPlan) {
         });
     }
 
-    if (usage.expire < now) {
-        return prisma.usage.update({
-            where: { key: userId },
-            data: {
-                points: planCredits,
-                expire: resetDate,
-            },
-        });
-    }
-
-    return usage;
+    return renewIfExpired(usage);
 }
 
-// Refund credits if an operation fails after consumption
+/**
+ * Refunds credits if an operation fails after consumption, never past the
+ * plan's allowance: a build charged in one period and refunded after the
+ * renewal used to leave 101 of 100.
+ */
 export async function refundCreditsForUser(userId: string, amount: number = GENERATION_COST) {
     try {
-        const updatedUsage = await prisma.usage.update({
-            where: { key: userId },
-            data: {
-                points: {
-                    increment: amount,
-                },
-            },
+        const usage = await prisma.usage.findUnique({ where: { key: userId } });
+        if (!usage) return null;
+        const cap = getCreditsForPlan(usage.plan);
+        await prisma.usage.updateMany({
+            where: { key: userId, points: { lte: cap - amount } },
+            data: { points: { increment: amount } },
         });
-
-        console.log(`Refunded ${amount} credits to user ${userId}. New balance: ${updatedUsage.points}`);
+        const updatedUsage = await prisma.usage.findUnique({ where: { key: userId } });
+        console.log(`Refunded up to ${amount} credits to user ${userId}. New balance: ${updatedUsage?.points}`);
         return updatedUsage;
     } catch (error) {
         console.error(`Failed to refund ${amount} credits to user ${userId}:`, error);

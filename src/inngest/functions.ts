@@ -39,6 +39,8 @@ interface AgentState{
 
 // Marker for the consume step's failure, so onFailure knows nothing was charged.
 const CONSUME_FAILED = "Failed to consume credits";
+// Two builds started together with one credit left: the second finds none.
+const NO_CREDITS = "no credits left";
 
 export const codeAgentFunction = inngest.createFunction(
   {
@@ -85,7 +87,9 @@ export const codeAgentFunction = inngest.createFunction(
         }
 
         // Determine appropriate error type based on error message
-        const errorType = error.message?.includes("cancel") || error.message?.includes("Cancel")
+        const errorType = error.message?.includes(NO_CREDITS)
+          ? ThinkingErrorType.NO_CREDITS
+          : error.message?.includes("cancel") || error.message?.includes("Cancel")
           ? ThinkingErrorType.CANCELLED
           : ThinkingErrorType.AGENT_ERROR;
 
@@ -150,7 +154,8 @@ export const codeAgentFunction = inngest.createFunction(
       } catch (error) {
         console.error("✗ Failed to consume credits before generation:", error);
         // Not retryable: running out of credits will not fix itself.
-        throw new NonRetriableError(`${CONSUME_FAILED}. Please try again.`);
+        const noCredits = error instanceof Error && error.name === "InsufficientCreditsError";
+        throw new NonRetriableError(`${CONSUME_FAILED}${noCredits ? `: ${NO_CREDITS}` : ""}. Please try again.`);
       }
     });
 

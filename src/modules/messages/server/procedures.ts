@@ -186,12 +186,10 @@ export const messagesRouter = createTRPCRouter({
             // Check if user has credits (but don't consume yet - will consume after successful generation)
             const usageStatus = await getUsageStatus();
 
-            if (usageStatus.remainingPoints < 1) {
-                throw new TRPCError({
-                    code: "TOO_MANY_REQUESTS",
-                    message: "You have run out of credits"
-                });
-            }
+            // Out of credits, or this user already has the most builds running at once.
+            const { buildBlockReason } = await import("@/lib/usage");
+            const blocked = await buildBlockReason(ctx.auth.userId, usageStatus);
+            if (blocked) throw new TRPCError(blocked);
 
             // Handle as a code generation request - uses Inngest
             const createdMessage = await prisma.message.create({
