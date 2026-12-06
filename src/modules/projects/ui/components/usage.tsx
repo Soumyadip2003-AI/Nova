@@ -38,7 +38,7 @@ export const Usage = ({ points, msBeforeNext, plan = "FREE", totalCredits }: Pro
                 </p>
             ) : (
                 <p className="text-xs font-medium">
-                    {isPro && <span className="mr-2 font-bold">Pro</span>}
+                    <span className="mr-2 font-bold">{isPro ? "Pro" : "Free"}</span>
                     {totalCredits != null ? `${points} of ${totalCredits}` : points}
                     {" "}credit{(totalCredits ?? points) !== 1 ? "s" : ""} left
                 </p>

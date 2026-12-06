@@ -15,7 +15,9 @@ interface Props {
     inverted?: boolean;
 }
 
-const pill = "inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-bold";
+// Phones: hidden; the credit lines under the prompt boxes name the plan there,
+// and the project header has no room beside the model picker.
+const pill = "hidden h-7 sm:inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 text-xs font-bold";
 
 /** Which plan the user is on, next to their avatar on every page. Free links to pricing. */
 function PlanBadge({ inverted }: { inverted?: boolean }) {
