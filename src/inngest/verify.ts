@@ -34,12 +34,36 @@ export function typeErrorsFor(tscOutput: string, changed: string[]): string[] {
 /** The page check: a server error, or a Next.js error page in the HTML. */
 export function pageProblem(status: number, html: string): string | null {
   if (status === 0) return "The app's home page did not respond.";
+  // A server render error's message is only in the page's data payload on a
+  // 500, where the error-page pattern below finds nothing.
+  const rsc = status >= 500 ? renderError(html) : "";
   const m = html.match(ERROR_PAGE);
   // The error page names the file, line and cause; pass that on so a repair
   // knows where to look instead of only "HTTP 500".
-  const detail = m && m.index !== undefined ? errorDetail(html, m.index) : "";
+  const detail = rsc || (m && m.index !== undefined ? errorDetail(html, m.index) : "");
   if (status >= 500) return `The app's home page returns HTTP ${status}${detail ? `: ${detail}` : m ? ` (${m[0]})` : ""}.`;
   return m ? `The app's home page shows an error: ${detail || m[0]}.` : null;
+}
+
+/**
+ * The message of a server render error from the payload Next.js embeds in the
+ * page, e.g. f:E{"digest":"…","name":"Error","message":"Event handlers cannot
+ * be passed to Client Component props…"}. Without it a repair was told only
+ * "HTTP 500", guessed twice and failed.
+ */
+export function renderError(html: string): string {
+  const m = html.match(/\\"name\\":\\"(\w*Error)\\",\\"message\\":\\"([\s\S]{1,1500}?)\\",\\"/);
+  if (!m) return "";
+  return `${m[1]}: ${m[2]}`
+    .replace(/\\+n/g, " ")
+    .replace(/\\+u003c/gi, "<")
+    .replace(/\\+u003e/gi, ">")
+    .replace(/\\+"/g, '"')
+    .replace(/\\+/g, "")
+    .replace(/\^{3,}/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
 }
 
 /** Readable text around an error found in the page's HTML. */
@@ -91,7 +115,7 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
 
   // Give the dev server a moment to recompile what was just written.
   const page = await run(
-    "sleep 2; curl -s -m 40 -o /tmp/nova-page.html -w '%{http_code}' http://localhost:3000 || true; echo; head -c 20000 /tmp/nova-page.html 2>/dev/null",
+    "sleep 2; curl -s -m 40 -o /tmp/nova-page.html -w '%{http_code}' http://localhost:3000 || true; echo; head -c 150000 /tmp/nova-page.html 2>/dev/null",
     50_000,
   );
   const [statusLine = "", ...rest] = page.trimStart().split("\n");
@@ -190,7 +214,7 @@ export function problemFiles(problems: string[], changed: string[] = []): string
       // A failing API route: its handler, and the database module it most likely uses.
       const route = p.match(/^GET (\/api\/[\w/-]+)/)?.[1];
       if (route) return [`app${route}/route.ts`, "lib/db.ts"];
-      if (!p.startsWith("The browser console")) return [];
+      if (!p.startsWith("The browser console") && !p.startsWith("The app's home page")) return [];
       // A console error rarely names a file outright; its stack may
       // ("./app/recipe-app.tsx:12:5"). Otherwise send the page files the agent
       // wrote: without the code in front of it, a repair replies "fixed"
