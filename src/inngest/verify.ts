@@ -7,7 +7,8 @@ import { DEV_SERVER_LOG, ensureDevServer } from "@/lib/project-files";
    1. TypeScript: `tsc --noEmit`, keeping only errors in files the agent wrote,
       so a template's own warnings never send it chasing code it did not touch.
    2. The running app: the preview's home page must load without a server error
-      or a Next.js compile/runtime error page. */
+      or a Next.js compile/runtime error page.
+   A third check, browserCheck, loads the page in a real browser (see below). */
 
 export type VerifyResult = { ok: boolean; problems: string[] };
 
@@ -55,6 +56,7 @@ function errorDetail(html: string, index: number): string {
 }
 
 export async function verifySandbox(sandboxId: string, changed: string[]): Promise<VerifyResult> {
+  const started = Date.now();
   const sandbox = await getSandbox(sandboxId);
   const run = async (cmd: string, timeoutMs: number) => {
     try {
@@ -99,6 +101,8 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
   // Full-stack apps: each API route the agent wrote must answer GET without a
   // server error (405 for POST-only routes is fine).
   for (const route of apiRoutesFor(changed).slice(0, 4)) {
+    // Each route can take 20 seconds; stay inside the step's 300-second limit.
+    if (Date.now() - started > 200_000) break;
     const out = await run(`curl -s -m 15 -o /tmp/nova-api.txt -w '%{http_code}' http://localhost:3000${route} || true; echo; head -c 400 /tmp/nova-api.txt 2>/dev/null`, 20_000);
     const [code = "", ...body] = out.trimStart().split("\n");
     const status = Number(code.trim()) || 0;
@@ -110,6 +114,65 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
   return { ok: problems.length === 0, problems };
 }
 
+/* 3. The browser: React reports invalid HTML (a button inside a button) and
+   hydration mismatches only as console errors in the browser, after its
+   JavaScript runs, so the curl check above cannot see them. The sandbox
+   template ships headless Chromium for this (sandbox-templates/nextjs/
+   check-console.mjs). Runs as its own step: verifySandbox can take most of a
+   step's 300 seconds already. Only the home page is loaded. */
+
+const BROWSER_CHECK = "/opt/nova-check/check-console.mjs";
+type ConsoleEntry = { text: string; location?: string };
+
+/** Console entries that are not the app's fault: dev-server chatter, missing icons, other sites' assets. */
+function isConsoleNoise({ text, location = "" }: ConsoleEntry): boolean {
+  if (/\[HMR\]|\[Fast Refresh\]|webpack-hmr|WebSocket connection|Download the React DevTools|favicon/i.test(`${text} ${location}`)) return true;
+  if (/Failed to load resource|net::ERR_/i.test(text)) {
+    // A missing image or a flaky font host is not worth failing a build; the
+    // app's own server answering 5xx (a broken API route) is.
+    const local = !location || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(location);
+    return !local || !/status of 5\d\d/.test(text);
+  }
+  return false;
+}
+
+/** Problems from the browser check's output; an empty list when it found nothing or could not run. */
+export function consoleProblems(output: string): string[] {
+  const line = output.trim().split("\n").reverse().find((l) => /^[[{]/.test(l.trim()));
+  let parsed: unknown;
+  try {
+    parsed = line ? JSON.parse(line) : null;
+  } catch {
+    parsed = null;
+  }
+  // Skipped, or no usable output (the browser timed out or crashed): a
+  // problem with the check is never reported as a problem in the user's app.
+  if (!Array.isArray(parsed)) return [];
+  const seen = new Set<string>();
+  return (parsed as ConsoleEntry[])
+    .filter((e) => e && typeof e.text === "string" && !isConsoleNoise(e))
+    .map((e) => e.text.replace(/\s+/g, " ").trim().slice(0, 600))
+    .filter((t) => t && !seen.has(t) && seen.add(t))
+    .slice(0, 4)
+    .map((t) => `The browser console shows an error when the home page loads: ${t}`);
+}
+
+export async function browserCheck(sandboxId: string): Promise<string[]> {
+  const sandbox = await getSandbox(sandboxId);
+  try {
+    const r = await sandbox.commands.run(
+      `test -f ${BROWSER_CHECK} || { echo '{"skipped":"no browser in this sandbox"}'; exit 0; }; timeout 45 node ${BROWSER_CHECK} http://localhost:3000 2>&1 | tail -c 20000`,
+      { timeoutMs: 60_000 },
+    );
+    const problems = consoleProblems(r.stdout);
+    if (!problems.length && !r.stdout.trim().startsWith("[")) console.warn("Browser check skipped:", r.stdout.slice(-300));
+    return problems;
+  } catch (e) {
+    console.warn("Browser check could not run:", e);
+    return [];
+  }
+}
+
 /** URL paths of the static API routes among the changed files (dynamic [id] routes are skipped). */
 export function apiRoutesFor(changed: string[]): string[] {
   return changed
@@ -119,14 +182,24 @@ export function apiRoutesFor(changed: string[]): string[] {
 }
 
 /** Source files named in tsc problem lines, e.g. "app/layout.tsx(3,1): error ...". */
-export function problemFiles(problems: string[]): string[] {
+export function problemFiles(problems: string[], changed: string[] = []): string[] {
   const files = problems
     .flatMap((p) => {
       const tsFile = p.match(/^([\w./@-]+\.(?:tsx?|jsx?))\(\d+,\d+\)/)?.[1];
       if (tsFile) return [tsFile];
       // A failing API route: its handler, and the database module it most likely uses.
       const route = p.match(/^GET (\/api\/[\w/-]+)/)?.[1];
-      return route ? [`app${route}/route.ts`, "lib/db.ts"] : [];
+      if (route) return [`app${route}/route.ts`, "lib/db.ts"];
+      if (!p.startsWith("The browser console")) return [];
+      // A console error rarely names a file outright; its stack may
+      // ("./app/recipe-app.tsx:12:5"). Otherwise send the page files the agent
+      // wrote: without the code in front of it, a repair replies "fixed"
+      // without editing anything.
+      const named = [...p.matchAll(/((?:src\/)?(?:app|components)\/[\w\-./[\]()]+\.[jt]sx)/g)].map((m) => m[1]);
+      const pages = changed
+        .map((f) => f.replace(/^\.?\//, ""))
+        .filter((f) => /^(?:src\/)?(?:app|components)\/.*\.[jt]sx$/.test(f) && !/components\/ui\//.test(f));
+      return [...named, ...pages];
     });
   return [...new Set(files)].slice(0, 5);
 }

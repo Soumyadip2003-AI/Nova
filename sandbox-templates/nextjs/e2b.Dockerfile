@@ -7,6 +7,18 @@ RUN apt-get update && apt-get install -y curl && apt-get clean && rm -rf /var/li
 COPY compile_page.sh /compile_page.sh
 RUN chmod +x /compile_page.sh
 
+# Nova's browser check (check-console.mjs, run by src/inngest/verify.ts):
+# headless Chromium with a matching Playwright. Kept outside /home/user so the
+# user's app, its files and its npm installs never see it.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+WORKDIR /opt/nova-check
+COPY check-console.mjs /opt/nova-check/check-console.mjs
+RUN npm init -y > /dev/null \
+    && npm install --no-audit --no-fund playwright-core@1.50.1 \
+    && npx playwright-core install --with-deps --only-shell chromium \
+    && chmod -R a+rX /opt/nova-check /opt/ms-playwright \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+
 # Install dependencies and customize sandbox
 WORKDIR /home/user/nextjs-app
 

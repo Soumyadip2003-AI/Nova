@@ -102,19 +102,31 @@ export async function ensureDevServer(sandbox: Sandbox, waitMs = 60_000): Promis
         }
     };
     if (await answers()) return "running";
-    // It may still be starting or compiling: give it a moment before restarting.
-    await new Promise((r) => setTimeout(r, 4_000));
-    if (await answers()) return "running";
+    // It may still be starting or compiling: give it a while before restarting.
+    for (let i = 0; i < 3; i++) {
+        await new Promise((r) => setTimeout(r, 4_000));
+        if (await answers()) return "running";
+    }
 
-    // -p 3000: if an old server still holds the port, this one exits instead of moving to 3001.
+    // A server can also hang rather than die (seen after a version's files
+    // replaced the last one's under a running full-stack app): it keeps port
+    // 3000, so a new one exits with EADDRINUSE. Stop any old server first.
+    // -p 3000: never let the new one drift to 3001.
     // As root, like the template's start command: the first server's .next
     // files are root's, and a server started as "user" died with EACCES.
     // stdin from /dev/null: otherwise the background server keeps the command
     // open and E2B fails it with deadline_exceeded.
     try {
+        // Its own command, with bracketed patterns: pkill -f matches whole
+        // command lines, and one that also started the server, or spelled
+        // the pattern plainly, would kill the shell running it.
+        await sandbox.commands.run("pkill -KILL -f '[n]ext dev|[n]ext-server|[.]next/transform' ; sleep 1; true", { timeoutMs: 10_000, user: "root" });
+        // background: return at once. Waiting on it hit E2B's deadline every
+        // time (15 seconds lost per restart); setsid keeps the server alive
+        // when E2B later ends the wrapper command.
         await sandbox.commands.run(
             `cd /home/user && setsid nohup npx next dev --turbopack -p 3000 > ${DEV_SERVER_LOG} 2>&1 < /dev/null &`,
-            { timeoutMs: 15_000, user: "root" },
+            { background: true, timeoutMs: 15_000, user: "root" },
         );
     } catch (error) {
         console.error("Could not start the dev server:", error);
