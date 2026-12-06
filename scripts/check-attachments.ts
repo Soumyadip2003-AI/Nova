@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { attachmentProblem, fileKind, isFetchableUrl, uploadType, type Attachment } from "../src/lib/attachments";
 import { isPrivateIp, summarizePage } from "../src/lib/link-reader";
-import { apiRoutesFor, consoleProblems, problemFiles } from "../src/inngest/verify";
+import { apiRoutesFor, consoleProblems, pageProblem, problemFiles, renderError } from "../src/inngest/verify";
 import { isDefinitelyQuestion } from "../src/lib/question-detector";
 
 const U = "user_1";
@@ -92,5 +92,13 @@ assert.equal(consoleProblems(JSON.stringify([{ text: "Uncaught TypeError: Cannot
 assert.deepEqual(consoleProblems('{"skipped":"browser did not start: no chromium"}'), []);
 assert.deepEqual(consoleProblems(""), []);
 assert.deepEqual(consoleProblems('[{"text":"cut off'), []);
+
+// A server render error on the home page: its message is only in Next's page payload (real production page, 2026-12-06)
+const rscPage = "ial-scale=1\\\"},\\\"$12\\\",[],0]]\\n11:null\\nf:E{\\\"digest\\\":\\\"1172071117\\\",\\\"name\\\":\\\"Error\\\",\\\"message\\\":\\\"Event handlers cannot be passed to Client Component props.\\\\n  \\u003cbutton data-slot=\\\\\\\"button\\\\\\\" data-variant=... data-size=... className=... type=... onClick={function onClick} children=...\\u003e\\\\n                                                                                           ^^^^^^^^^^^^^^^^^^\\\\nIf you need interactivity, consider converting part of this to a Client Component.\\\",\\\"stack\\\":[],\\\"env\\\":\\\"Server\\\"}\\n\"])</script><script>self.__next_f.push([1,\"18:{\\\"metadata\\\":[[\\\"$\\\",\\\"title\\\",\\\"0\\\",{\\\"children\\\":\\\"Create Next App\\\"},\\\"$1";
+assert.match(renderError(rscPage), /^Error: Event handlers cannot be passed to Client Component props\. <button data-slot="button" .*onClick=\{function onClick\}.* If you need interactivity, consider converting part of this to a Client Component\.$/);
+assert.match(pageProblem(500, rscPage) ?? "", /^The app's home page returns HTTP 500: Error: Event handlers cannot be passed/);
+assert.equal(pageProblem(500, "<html>nothing here</html>"), "The app's home page returns HTTP 500.");
+assert.equal(pageProblem(200, "<html>fine</html>"), null);
+assert.deepEqual(problemFiles(["The app's home page returns HTTP 500."], ["app/page.tsx", "lib/db.ts", "components/ui/card.tsx"]), ["app/page.tsx"]);
 
 console.log("attachments self-check: ok");
