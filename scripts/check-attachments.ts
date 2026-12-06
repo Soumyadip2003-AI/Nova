@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { attachmentProblem, fileKind, isFetchableUrl, uploadType, type Attachment } from "../src/lib/attachments";
 import { isPrivateIp, summarizePage } from "../src/lib/link-reader";
-import { apiRoutesFor, problemFiles } from "../src/inngest/verify";
+import { apiRoutesFor, consoleProblems, problemFiles } from "../src/inngest/verify";
 import { isDefinitelyQuestion } from "../src/lib/question-detector";
 
 const U = "user_1";
@@ -70,5 +70,27 @@ assert.equal(isDefinitelyQuestion("Make the header sticky"), false);
 assert.equal(isDefinitelyQuestion("How many files did you create?"), true);
 assert.equal(isDefinitelyQuestion("Show me how this works?"), true);
 assert.equal(isDefinitelyQuestion("What does the API route do"), true);
+
+// Browser check: real console output, kept and dropped
+const L = "http://localhost:3000/_next/static/chunks/main.js";
+const nested = JSON.stringify([{ text: "In HTML, <button> cannot be a descendant of <button>. This will cause a hydration error. at RecipeApp (./app/recipe-app.tsx:88:13)", location: L }]);
+const found = consoleProblems(`some log line\n${nested}`);
+assert.equal(found.length, 1);
+assert.match(found[0], /^The browser console shows an error when the home page loads: In HTML, <button>/);
+assert.deepEqual(problemFiles(found, ["app/page.tsx", "components/ui/button.tsx", "app/api/recipes/route.ts", "lib/db.ts"]), ["app/recipe-app.tsx", "app/page.tsx"]);
+assert.deepEqual(consoleProblems(JSON.stringify([
+  { text: "[HMR] connected", location: L },
+  { text: "Download the React DevTools for a better development experience", location: L },
+  { text: "Failed to load resource: the server responded with a status of 404 (Not Found)", location: "http://localhost:3000/favicon.ico" },
+  { text: "Failed to load resource: the server responded with a status of 404 (Not Found)", location: "http://localhost:3000/logo.png" },
+  { text: "Failed to load resource: net::ERR_NAME_NOT_RESOLVED", location: "https://images.unsplash.com/photo-1.jpg" },
+  { text: "WebSocket connection to 'ws://localhost:3000/_next/webpack-hmr' failed", location: L },
+])), []);
+assert.equal(consoleProblems(JSON.stringify([{ text: "Failed to load resource: the server responded with a status of 500 (Internal Server Error)", location: "http://localhost:3000/api/recipes" }])).length, 1);
+assert.equal(consoleProblems(JSON.stringify([{ text: "Uncaught TypeError: Cannot read properties of undefined (reading 'map')" }, { text: "Uncaught TypeError: Cannot read properties of undefined (reading 'map')" }])).length, 1);
+// The check itself failing is never the app's problem
+assert.deepEqual(consoleProblems('{"skipped":"browser did not start: no chromium"}'), []);
+assert.deepEqual(consoleProblems(""), []);
+assert.deepEqual(consoleProblems('[{"text":"cut off'), []);
 
 console.log("attachments self-check: ok");

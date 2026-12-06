@@ -4,7 +4,7 @@ import { NonRetriableError } from "inngest";
 import { SITE } from "@/lib/site";
 import {  openai, createAgent, createTool, createNetwork, createState, type Tool } from "@inngest/agent-kit";
 import { Sandbox} from "@e2b/code-interpreter"
-import { verifySandbox, repairPrompt, problemFiles, readSandboxFiles } from "./verify";
+import { verifySandbox, browserCheck, repairPrompt, problemFiles, readSandboxFiles } from "./verify";
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
 import { buildDesignBrief, promptWithBrief } from "./design-brief";
 import { ensureDevServer, installDependencies, writeProjectAssets } from "@/lib/project-files";
@@ -447,11 +447,17 @@ export const codeAgentFunction = inngest.createFunction(
       for (let attempt = 1; attempt <= MAX_REPAIRS + 1; attempt++) {
         const changed = [...new Set([...Object.keys(result.state.data.files || {}), ...earlierFiles])];
         if (!changed.length) break;
-        const check = await step.run(`verify-${attempt}`, () => verifySandbox(sandboxId, changed));
+        let check = await step.run(`verify-${attempt}`, () => verifySandbox(sandboxId, changed));
+        if (check.ok) {
+          // Errors only a browser sees (invalid HTML nesting, hydration). Its
+          // own step: verify-N can use most of a step's 300 seconds.
+          const browserIssues = await step.run(`browser-check-${attempt}`, () => browserCheck(sandboxId));
+          if (browserIssues.length) check = { ok: false, problems: browserIssues };
+        }
         if (check.ok) {
           await step.run(`verified-${attempt}`, () =>
             addThinkingStep(thinkingMessage.id, "Checked", attempt === 1
-              ? "Type check passed and the app loads without errors."
+              ? "Type check passed and the app loads in a browser without errors."
               : `Fixed and re-checked: the app now loads without errors (repair ${attempt - 1}).`));
           await step.run(`verified-done-${attempt}`, () => completeCurrentThinkingStep(thinkingMessage.id));
           break;
@@ -471,7 +477,7 @@ export const codeAgentFunction = inngest.createFunction(
             [`Found ${check.problems.length} problem${check.problems.length > 1 ? "s" : ""}, fixing (attempt ${attempt} of ${MAX_REPAIRS}):`,
               ...check.problems.slice(0, 5).map((p) => p.slice(0, 200))].join("\n")));
         const brokenFiles = await step.run(`read-broken-files-${attempt}`, () =>
-          readSandboxFiles(sandboxId, problemFiles(check.problems)));
+          readSandboxFiles(sandboxId, problemFiles(check.problems, changed)));
         result.state.data.summary = ""; // lets the router hand control back to the agent
         result = await network.run(repairPrompt(check.problems, brokenFiles), { state: result.state });
         await step.run(`repaired-${attempt}`, () => completeCurrentThinkingStep(thinkingMessage.id));
