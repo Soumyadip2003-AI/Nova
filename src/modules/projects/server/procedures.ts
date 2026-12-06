@@ -66,12 +66,10 @@ export const projectsRouter = createTRPCRouter({
             const { isModelAvailable, getDefaultModel } = await import("@/lib/models");
             const usageStatus = await getUsageStatus();
 
-            if (usageStatus.remainingPoints < 1) {
-                throw new TRPCError({
-                    code: "TOO_MANY_REQUESTS",
-                    message: "You have run out of credits"
-                });
-            }
+            // Out of credits, or this user already has the most builds running at once.
+            const { buildBlockReason } = await import("@/lib/usage");
+            const blocked = await buildBlockReason(ctx.auth.userId, usageStatus);
+            if (blocked) throw new TRPCError(blocked);
 
             // Validate and determine model based on user plan
             const isPro = usageStatus.plan === "PRO";
