@@ -94,6 +94,9 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
   };
 
   const problems: string[] = [];
+  const dupDb = duplicateDbProblem(changed);
+  if (dupDb) problems.push(dupDb);
+
   const codeFiles = changed.filter((f) => /\.(tsx?|jsx?)$/.test(f));
   if (codeFiles.length) {
     // The sandbox has 2 GB with ~1.2 GB free beside next dev. The cap keeps a
@@ -161,7 +164,7 @@ function isConsoleNoise({ text, location = "" }: ConsoleEntry): boolean {
 }
 
 /** Problems from the browser check's output; an empty list when it found nothing or could not run. */
-export function consoleProblems(output: string): string[] {
+export function consoleProblems(output: string, route = "/"): string[] {
   const line = output.trim().split("\n").reverse().find((l) => /^[[{]/.test(l.trim()));
   let parsed: unknown;
   try {
@@ -173,28 +176,65 @@ export function consoleProblems(output: string): string[] {
   // problem with the check is never reported as a problem in the user's app.
   if (!Array.isArray(parsed)) return [];
   const seen = new Set<string>();
+  const target = route === "/" ? "the home page" : route;
   return (parsed as ConsoleEntry[])
     .filter((e) => e && typeof e.text === "string" && !isConsoleNoise(e))
     .map((e) => e.text.replace(/\s+/g, " ").trim().slice(0, 600))
     .filter((t) => t && !seen.has(t) && seen.add(t))
     .slice(0, 4)
-    .map((t) => `The browser console shows an error when the home page loads: ${t}`);
+    .map((t) => `The browser console shows an error when ${target} loads: ${t}`);
 }
 
-export async function browserCheck(sandboxId: string): Promise<string[]> {
-  const sandbox = await getSandbox(sandboxId);
-  try {
-    const r = await sandbox.commands.run(
-      `test -f ${BROWSER_CHECK} || { echo '{"skipped":"no browser in this sandbox"}'; exit 0; }; timeout 45 node ${BROWSER_CHECK} http://localhost:3000 2>&1 | tail -c 20000`,
-      { timeoutMs: 60_000 },
-    );
-    const problems = consoleProblems(r.stdout);
-    if (!problems.length && !r.stdout.trim().startsWith("[")) console.warn("Browser check skipped:", r.stdout.slice(-300));
-    return problems;
-  } catch (e) {
-    console.warn("Browser check could not run:", e);
-    return [];
+/** Static page URL paths among changed files, always starting with "/" (dynamic [id] routes skipped). */
+export function pageRoutesFor(changed: string[]): string[] {
+  const routes = new Set<string>(["/"]);
+  for (const raw of changed) {
+    const clean = raw.replace(/^\.?\//, "");
+    const m = clean.match(/^(?:src\/)?app\/(.*?)\/?page\.(?:tsx|jsx|ts|js)$/);
+    if (!m) continue;
+    const segments = m[1]
+      .split("/")
+      .filter((seg) => seg && !(seg.startsWith("(") && seg.endsWith(")")));
+    if (segments.some((seg) => seg.includes("[") || seg.startsWith("@"))) continue;
+    routes.add(segments.length ? `/${segments.join("/")}` : "/");
   }
+  return [...routes].slice(0, 4);
+}
+
+/** Detects duplicate SQLite/database helper modules (e.g. lib/db.ts + src/lib/db.ts). */
+export function duplicateDbProblem(changed: string[]): string | null {
+  const dbFiles = [...new Set(changed.map((f) => f.replace(/^\.?\//, "")))]
+    .filter((f) => /^(?:src\/|app\/)?(?:lib\/)?(?:db|database)\.(?:ts|js)$/.test(f));
+  if (dbFiles.length <= 1) return null;
+  return `Duplicate database modules found (${dbFiles.join(", ")}). Keep a single database helper at lib/db.ts, update all imports to "@/lib/db", and remove the duplicate file(s).`;
+}
+
+export async function browserCheck(sandboxId: string, changed: string[] = []): Promise<string[]> {
+  const started = Date.now();
+  const sandbox = await getSandbox(sandboxId);
+  const routes = pageRoutesFor(changed);
+  const allProblems: string[] = [];
+  for (const route of routes) {
+    // Stay well inside the step's 300s limit across multiple routes.
+    if (allProblems.length >= 4 || Date.now() - started > 150_000) break;
+    try {
+      const url = `http://localhost:3000${route === "/" ? "" : route}`;
+      const r = await sandbox.commands.run(
+        `test -f ${BROWSER_CHECK} || { echo '{"skipped":"no browser in this sandbox"}'; exit 0; }; timeout 45 node ${BROWSER_CHECK} ${url} 2>&1 | tail -c 20000`,
+        { timeoutMs: 60_000 },
+      );
+      const problems = consoleProblems(r.stdout, route);
+      if (!problems.length && !r.stdout.trim().startsWith("[")) {
+        console.warn(`Browser check skipped for ${route}:`, r.stdout.slice(-300));
+        // If Chromium itself isn't available in this sandbox, don't retry other routes.
+        if (r.stdout.includes("no browser in this sandbox") || r.stdout.includes("browser did not start")) break;
+      }
+      allProblems.push(...problems);
+    } catch (e) {
+      console.warn(`Browser check could not run for ${route}:`, e);
+    }
+  }
+  return allProblems.slice(0, 4);
 }
 
 /** URL paths of the static API routes among the changed files (dynamic [id] routes are skipped). */

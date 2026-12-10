@@ -4,8 +4,8 @@ import { useTRPC } from "@/trpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
-import { Loader2Icon, ClockIcon, TrashIcon } from "lucide-react";
-import { useState } from "react";
+import { Loader2Icon, ClockIcon, TrashIcon, SearchIcon, XIcon } from "lucide-react";
+import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
     AlertDialog,
@@ -37,10 +37,33 @@ export const ProjectList = () => {
     const trpc = useTRPC();
     const queryClient = useQueryClient();
     const [deleteId, setDeleteId] = useState<string | null>(null);
+    const [searchQuery, setSearchQuery] = useState("");
+    const [sortBy, setSortBy] = useState<"updated" | "newest" | "name">("updated");
 
     const { data: projects, isLoading } = useQuery(
         trpc.projects.getMany.queryOptions()
     );
+
+    const visibleProjects = useMemo(() => {
+        if (!projects) return [];
+        const q = searchQuery.trim().toLowerCase();
+        const filtered = q
+            ? projects.filter((p) => {
+                  const title = (p.name || p.messages[0]?.content || "").toLowerCase();
+                  return title.includes(q);
+              })
+            : projects;
+
+        return [...filtered].sort((a, b) => {
+            if (sortBy === "name") {
+                return (a.name || "").localeCompare(b.name || "");
+            }
+            if (sortBy === "newest") {
+                return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+            }
+            return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+        });
+    }, [projects, searchQuery, sortBy]);
 
     const deleteMutation = useMutation(
         trpc.projects.remove.mutationOptions({
@@ -71,12 +94,67 @@ export const ProjectList = () => {
                     Your projects
                 </h2>
                 <p className="text-sm font-medium text-muted-foreground">
-                    {projects.length} project{projects.length !== 1 ? "s" : ""}
+                    {searchQuery.trim()
+                        ? `${visibleProjects.length} of ${projects.length} projects`
+                        : `${projects.length} project${projects.length !== 1 ? "s" : ""}`}
                 </p>
             </div>
 
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                    <SearchIcon
+                        className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground"
+                        aria-hidden="true"
+                    />
+                    <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search projects…"
+                        aria-label="Search projects"
+                        className="h-10 w-full rounded-full border border-border bg-card pr-9 pl-10 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    />
+                    {searchQuery && (
+                        <button
+                            type="button"
+                            onClick={() => setSearchQuery("")}
+                            aria-label="Clear search"
+                            className="absolute top-1/2 right-2.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                            <XIcon className="size-3.5" aria-hidden="true" />
+                        </button>
+                    )}
+                </div>
+                <select
+                    aria-label="Sort projects"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as "updated" | "newest" | "name")}
+                    className="h-10 rounded-full border border-border bg-card px-4 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-48"
+                >
+                    <option value="updated">Recently updated</option>
+                    <option value="newest">Newest created</option>
+                    <option value="name">Name A–Z</option>
+                </select>
+            </div>
+
+            {visibleProjects.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl border border-border bg-card px-6 py-12 text-center">
+                    <p className="text-sm font-medium text-foreground">
+                        No projects match &ldquo;{searchQuery.trim()}&rdquo;
+                    </p>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setSearchQuery("")}
+                        className="mt-3 rounded-full"
+                    >
+                        Clear search
+                    </Button>
+                </div>
+            ) : (
             <ul className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-                {projects.map((project) => (
+                {visibleProjects.map((project) => (
                     <li
                         key={project.id}
                         className={cn(
@@ -131,6 +209,7 @@ export const ProjectList = () => {
                     </li>
                 ))}
             </ul>
+            )}
 
             <AlertDialog open={!!deleteId} onOpenChange={(open) => !open && setDeleteId(null)}>
                 <AlertDialogContent className="rounded-2xl border border-border shadow-float">

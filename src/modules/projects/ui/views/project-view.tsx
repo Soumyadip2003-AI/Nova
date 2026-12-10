@@ -3,15 +3,15 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { MessagesContainer } from "../components/messages-container";
-import { Suspense, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useTRPC } from "@/trpc/client";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Fragment } from "@/generated/prisma";
 import { ProjectHeader } from "../components/project-header";
 import { FragmentWeb } from "../components/fragment-web";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EyeIcon, CodeIcon } from "lucide-react";
-import { FileExplorer } from "@/components/file-explorer";
+import { FileExplorer, type VersionSnapshot } from "@/components/file-explorer";
 import { UserControl } from "@/components/user-control";
 
 interface Props {
@@ -73,6 +73,27 @@ export const ProjectView = ({ projectId }: Props) => {
         }),
         staleTime: 5 * 60 * 1000,
     });
+
+    // Reuse cached messages to supply saved version snapshots to the diff viewer.
+    const { data: messages } = useQuery({
+        ...trpc.messages.getMany.queryOptions({ projectId }),
+        staleTime: 30_000,
+    });
+
+    const versions = useMemo<VersionSnapshot[]>(() => {
+        if (!messages) return [];
+        const out: VersionSnapshot[] = [];
+        for (const msg of messages) {
+            if (msg.fragment?.files && typeof msg.fragment.files === "object") {
+                out.push({
+                    id: msg.fragment.id,
+                    label: `v${out.length + 1}`,
+                    files: msg.fragment.files as Record<string, string>,
+                });
+            }
+        }
+        return out;
+    }, [messages]);
 
     return (
         <div className="flex h-dvh flex-col bg-muted text-foreground">
@@ -163,7 +184,10 @@ export const ProjectView = ({ projectId }: Props) => {
                         >
                             {activeFragment?.files ? (
                                 <FileExplorer
+                                    key={activeFragment.id}
                                     files={activeFragment.files as { [path: string]: string }}
+                                    activeVersionId={activeFragment.id}
+                                    versions={versions}
                                 />
                             ) : (
                                 <EmptyState

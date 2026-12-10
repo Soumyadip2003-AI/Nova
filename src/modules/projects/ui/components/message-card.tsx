@@ -3,7 +3,7 @@
 import { Fragment, MessageRole, MessageType } from "@/generated/prisma";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
-import { ChevronRightIcon, Code2Icon, CopyIcon, CheckIcon, AlertCircleIcon } from "lucide-react";
+import { ChevronRightIcon, Code2Icon, CopyIcon, CheckIcon, AlertCircleIcon, RotateCcwIcon } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { Button } from "@/components/ui/button";
 import { useState } from "react";
@@ -31,33 +31,54 @@ interface FragmentCardProps {
     fragment: Fragment;
     isActiveFragment: boolean;
     onFragmentClick: (fragment: Fragment) => void;
+    canRestore?: boolean;
+    onRestoreClick?: (fragment: Fragment) => void;
 }
 
-const FragmentCard = ({ fragment, isActiveFragment, onFragmentClick }: FragmentCardProps) => {
+const FragmentCard = ({
+    fragment,
+    isActiveFragment,
+    onFragmentClick,
+    canRestore,
+    onRestoreClick,
+}: FragmentCardProps) => {
     return (
-        <button
-            type="button"
-            aria-current={isActiveFragment ? "true" : undefined}
+        <div
             className={cn(
-                "flex w-full items-center gap-3 rounded-2xl border bg-card px-3 py-2.5 text-left transition-colors",
-                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                "flex w-full items-center gap-2 rounded-2xl border bg-card pr-2 transition-colors",
                 isActiveFragment
                     ? "border-transparent shadow-float ring-2 ring-[var(--nova-violet)]/40"
                     : "border-border hover:bg-muted"
             )}
-            onClick={() => onFragmentClick(fragment)}
         >
-            <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
-                <Code2Icon className="size-4" aria-hidden />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col">
-                <span className="line-clamp-1 text-sm font-semibold">{fragment.title}</span>
-                <span className="text-xs text-muted-foreground">
-                    {isActiveFragment ? "Showing in the preview" : "Open in the preview"}
+            <button
+                type="button"
+                aria-current={isActiveFragment ? "true" : undefined}
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-2xl px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                onClick={() => onFragmentClick(fragment)}
+            >
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
+                    <Code2Icon className="size-4" aria-hidden />
                 </span>
-            </span>
-            <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-        </button>
+                <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="line-clamp-1 text-sm font-semibold">{fragment.title}</span>
+                    <span className="text-xs text-muted-foreground">
+                        {isActiveFragment ? "Showing in the preview" : "Open in the preview"}
+                    </span>
+                </span>
+                <ChevronRightIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            </button>
+            {canRestore && onRestoreClick && (
+                <button
+                    type="button"
+                    onClick={() => onRestoreClick(fragment)}
+                    className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-border bg-card px-2.5 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                    <RotateCcwIcon className="size-3" aria-hidden />
+                    Restore
+                </button>
+            )}
+        </div>
     );
 };
 
@@ -67,6 +88,8 @@ interface AssistantMessageProps {
     createdAt: Date;
     isActiveFragment: boolean;
     onFragmentClick: (fragment: Fragment) => void;
+    canRestore?: boolean;
+    onRestoreClick?: (fragment: Fragment) => void;
     type: MessageType;
 }
 
@@ -76,6 +99,8 @@ const AssistantMessage = ({
     createdAt,
     isActiveFragment,
     onFragmentClick,
+    canRestore,
+    onRestoreClick,
     type,
 }: AssistantMessageProps) => {
     const [copied, setCopied] = useState(false);
@@ -122,6 +147,8 @@ const AssistantMessage = ({
                     fragment={fragment}
                     isActiveFragment={isActiveFragment}
                     onFragmentClick={onFragmentClick}
+                    canRestore={canRestore}
+                    onRestoreClick={onRestoreClick}
                 />
             )}
 
@@ -157,6 +184,8 @@ interface MessageCardProps {
     createdAt: Date;
     isActiveFragment: boolean;
     onFragmentClick: (fragment: Fragment) => void;
+    canRestore?: boolean;
+    onRestoreClick?: (fragment: Fragment) => void;
     type: MessageType;
 }
 
@@ -168,6 +197,8 @@ export const MessageCard = ({
     createdAt,
     isActiveFragment,
     onFragmentClick,
+    canRestore,
+    onRestoreClick,
     type,
 }: MessageCardProps) => {
     if (role === "ASSISTANT") {
@@ -178,6 +209,8 @@ export const MessageCard = ({
                 createdAt={createdAt}
                 isActiveFragment={isActiveFragment}
                 onFragmentClick={onFragmentClick}
+                canRestore={canRestore}
+                onRestoreClick={onRestoreClick}
                 type={type}
             />
         );
