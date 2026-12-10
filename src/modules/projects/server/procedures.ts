@@ -241,4 +241,115 @@ export const projectsRouter = createTRPCRouter({
 
             return updatedProject;
         }),
+    rename: protectedProcedure
+        .input(
+            z.object({
+                id: z.string().min(1, { message: "ID is required" }),
+                name: z.string().trim().min(1, { message: "Name is required" }).max(80, { message: "Name is too long" }),
+            }),
+        )
+        .mutation(async ({ input, ctx }) => {
+            const existing = await prisma.project.findUnique({
+                where: { id: input.id, userId: ctx.auth.userId },
+                select: { id: true },
+            });
+            if (!existing) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+            return prisma.project.update({
+                where: { id: input.id },
+                data: { name: input.name },
+            });
+        }),
+    duplicate: protectedProcedure
+        .input(z.object({ id: z.string().min(1, { message: "ID is required" }) }))
+        .mutation(async ({ input, ctx }) => {
+            const existing = await prisma.project.findUnique({
+                where: { id: input.id, userId: ctx.auth.userId },
+                select: { id: true, name: true, model: true },
+            });
+            if (!existing) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+            }
+
+            const latestFragment = await prisma.fragment.findFirst({
+                where: { message: { projectId: existing.id } },
+                orderBy: { createdAt: "desc" },
+            });
+
+            const base = existing.name.replace(/\s*\(copy\)$/, "").trim();
+            const copyName = `${base.slice(0, 72)} (copy)`;
+
+            return prisma.project.create({
+                data: {
+                    userId: ctx.auth.userId,
+                    name: copyName,
+                    model: existing.model,
+                    ...(latestFragment
+                        ? {
+                              messages: {
+                                  create: {
+                                      role: "ASSISTANT",
+                                      type: "RESULT",
+                                      content: `Duplicated from ${existing.name}.`,
+                                      fragment: {
+                                          create: {
+                                              title: latestFragment.title,
+                                              sandboxUrl: latestFragment.sandboxUrl,
+                                              files: latestFragment.files as object,
+                                          },
+                                      },
+                                  },
+                              },
+                          }
+                        : {}),
+                },
+            });
+        }),
+    restoreVersion: protectedProcedure
+        .input(
+            z.object({
+                projectId: z.string().min(1),
+                fragmentId: z.string().min(1),
+            }),
+        )
+        .mutation(async ({ input, ctx }) => {
+            const source = await prisma.fragment.findFirst({
+                where: {
+                    id: input.fragmentId,
+                    message: {
+                        projectId: input.projectId,
+                        project: { userId: ctx.auth.userId },
+                    },
+                },
+            });
+            if (!source) {
+                throw new TRPCError({ code: "NOT_FOUND", message: "Version not found" });
+            }
+
+            const [, restored] = await prisma.$transaction([
+                prisma.project.update({
+                    where: { id: input.projectId },
+                    data: { updatedAt: new Date() },
+                }),
+                prisma.message.create({
+                    data: {
+                        projectId: input.projectId,
+                        role: "ASSISTANT",
+                        type: "RESULT",
+                        content: `Restored version "${source.title}". Subsequent prompts will build on this snapshot.`,
+                        fragment: {
+                            create: {
+                                title: source.title,
+                                sandboxUrl: source.sandboxUrl,
+                                files: source.files as object,
+                            },
+                        },
+                    },
+                    include: { fragment: true },
+                }),
+            ]);
+
+            return restored;
+        }),
 });

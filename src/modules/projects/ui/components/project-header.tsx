@@ -3,10 +3,22 @@
 import { toast } from "sonner";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState, useRef, useEffect } from "react";
 import { useTheme } from "next-themes";
 import { Logo } from "@/components/logo";
 import { useSuspenseQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDownIcon, ChevronLeftIcon, SunIcon, MoonIcon, MonitorIcon } from "lucide-react";
+import {
+    ChevronDownIcon,
+    ChevronLeftIcon,
+    SunIcon,
+    MoonIcon,
+    MonitorIcon,
+    PencilIcon,
+    CopyPlusIcon,
+    CheckIcon,
+    XIcon,
+} from "lucide-react";
 import { useTRPC } from "@/trpc/client";
 import { ModelSelector } from "@/components/model-selector";
 import {
@@ -31,11 +43,22 @@ const iconTile = "flex size-8 items-center justify-center rounded-xl bg-muted";
 
 export const ProjectHeader = ({ projectId }: Props) => {
     const trpc = useTRPC();
+    const router = useRouter();
     const queryClient = useQueryClient();
     const { data: project } = useSuspenseQuery(
         trpc.projects.getOne.queryOptions({ id: projectId })
     );
     const { setTheme, theme } = useTheme();
+    const [isRenaming, setIsRenaming] = useState(false);
+    const [draftName, setDraftName] = useState(project.name);
+    const renameInputRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        if (isRenaming) {
+            renameInputRef.current?.focus();
+            renameInputRef.current?.select();
+        }
+    }, [isRenaming]);
 
     const updateModel = useMutation(
         trpc.projects.updateModel.mutationOptions({
@@ -48,12 +71,92 @@ export const ProjectHeader = ({ projectId }: Props) => {
         })
     );
 
+    const renameProject = useMutation(
+        trpc.projects.rename.mutationOptions({
+            onSuccess: () => {
+                queryClient.invalidateQueries(trpc.projects.getOne.queryOptions({ id: projectId }));
+                queryClient.invalidateQueries({ queryKey: trpc.projects.getMany.queryKey() });
+                setIsRenaming(false);
+                toast.success("Project renamed");
+            },
+            onError: (error) => toast.error(error.message),
+        })
+    );
+
+    const duplicateProject = useMutation(
+        trpc.projects.duplicate.mutationOptions({
+            onSuccess: (copy) => {
+                queryClient.invalidateQueries({ queryKey: trpc.projects.getMany.queryKey() });
+                toast.success("Project duplicated");
+                router.push(`/projects/${copy.id}`);
+            },
+            onError: (error) => toast.error(error.message),
+        })
+    );
+
+    const submitRename = () => {
+        const trimmed = draftName.trim();
+        if (!trimmed || trimmed === project.name) {
+            setIsRenaming(false);
+            setDraftName(project.name);
+            return;
+        }
+        renameProject.mutate({ id: projectId, name: trimmed });
+    };
+
     const model = project.model || "gpt-4o-mini";
     const onModelChange = (next: string) => updateModel.mutate({ id: projectId, model: next });
 
     return (
         <div className="flex min-w-0 items-center gap-2 md:gap-4">
             <h1 className="sr-only">{project.name}</h1>
+            {isRenaming ? (
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        submitRename();
+                    }}
+                    className="flex min-w-0 items-center gap-1.5"
+                >
+                    <Logo size={22} />
+                    <input
+                        ref={renameInputRef}
+                        type="text"
+                        value={draftName}
+                        maxLength={80}
+                        aria-label="Project name"
+                        disabled={renameProject.isPending}
+                        onChange={(e) => setDraftName(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                                setIsRenaming(false);
+                                setDraftName(project.name);
+                            }
+                        }}
+                        className="h-8 w-40 rounded-lg border border-border bg-muted px-2.5 text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-56"
+                    />
+                    <button
+                        type="submit"
+                        disabled={renameProject.isPending}
+                        aria-label="Save name"
+                        className="inline-flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground hover:bg-primary/90"
+                    >
+                        <CheckIcon className="size-4" aria-hidden />
+                    </button>
+                    <button
+                        type="button"
+                        disabled={renameProject.isPending}
+                        aria-label="Cancel rename"
+                        onClick={() => {
+                            setIsRenaming(false);
+                            setDraftName(project.name);
+                        }}
+                        className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                        <XIcon className="size-4" aria-hidden />
+                    </button>
+                </form>
+            ) : (
             <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                     <button
@@ -87,6 +190,40 @@ export const ProjectHeader = ({ projectId }: Props) => {
                                 <span className="text-xs text-muted-foreground">Back to your projects</span>
                             </span>
                         </Link>
+                    </DropdownMenuItem>
+
+                    <DropdownMenuSeparator />
+
+                    <DropdownMenuItem
+                        className="cursor-pointer gap-3 rounded-xl py-2"
+                        onSelect={() => {
+                            setDraftName(project.name);
+                            setIsRenaming(true);
+                        }}
+                    >
+                        <span className={iconTile}>
+                            <PencilIcon className="size-4" aria-hidden />
+                        </span>
+                        <span className="flex flex-col">
+                            <span className="font-medium">Rename</span>
+                            <span className="text-xs text-muted-foreground">Change project title</span>
+                        </span>
+                    </DropdownMenuItem>
+
+                    <DropdownMenuItem
+                        className="cursor-pointer gap-3 rounded-xl py-2"
+                        disabled={duplicateProject.isPending}
+                        onSelect={() => duplicateProject.mutate({ id: projectId })}
+                    >
+                        <span className={iconTile}>
+                            <CopyPlusIcon className="size-4" aria-hidden />
+                        </span>
+                        <span className="flex flex-col">
+                            <span className="font-medium">
+                                {duplicateProject.isPending ? "Duplicating…" : "Duplicate project"}
+                            </span>
+                            <span className="text-xs text-muted-foreground">Fork latest snapshot</span>
+                        </span>
                     </DropdownMenuItem>
 
                     <DropdownMenuSeparator />
@@ -131,6 +268,7 @@ export const ProjectHeader = ({ projectId }: Props) => {
 
                 </DropdownMenuContent>
             </DropdownMenu>
+            )}
 
             {/* Small screens: the picker sits beside the menu, not inside it */}
             <div className="min-w-0 md:hidden">

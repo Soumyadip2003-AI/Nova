@@ -1,13 +1,24 @@
 "use client";
 
 import { useTRPC } from "@/trpc/client";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { MessageCard } from "./message-card";
 import { MessageForm } from "./message-form";
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import { Fragment } from "@/generated/prisma";
 import { MessageLoading, ThinkingData } from "./message-loading";
 import { MessageCircleIcon } from "lucide-react";
+import { toast } from "sonner";
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 
 interface Props {
     projectId: string;
@@ -20,6 +31,24 @@ export const MessagesContainer = ({ projectId, activeFragment, setActiveFragment
     const bottomRef = useRef<HTMLDivElement>(null);
     const lastKnownFragmentIdRef = useRef<string | null>(null);
     const trpc = useTRPC();
+    const queryClient = useQueryClient();
+    const [restoreTarget, setRestoreTarget] = useState<Fragment | null>(null);
+
+    const restoreVersion = useMutation(
+        trpc.projects.restoreVersion.mutationOptions({
+            onSuccess: (restored) => {
+                queryClient.invalidateQueries({
+                    queryKey: trpc.messages.getMany.queryKey({ projectId }),
+                });
+                if (restored.fragment) {
+                    setActiveFragment(restored.fragment);
+                }
+                setRestoreTarget(null);
+                toast.success("Version restored");
+            },
+            onError: (error) => toast.error(error.message),
+        })
+    );
 
     const { data: messages, refetch } = useSuspenseQuery({
         ...trpc.messages.getMany.queryOptions({
@@ -104,6 +133,8 @@ export const MessagesContainer = ({ projectId, activeFragment, setActiveFragment
                                 createdAt={message.createdAt}
                                 isActiveFragment={activeFragment?.id === message.fragment?.id}
                                 onFragmentClick={() => setActiveFragment(message.fragment)}
+                                canRestore={!!message.fragment && message.fragment.id !== lastFragmentId}
+                                onRestoreClick={(frag) => setRestoreTarget(frag)}
                                 type={message.type}
                             />
                         );
@@ -127,6 +158,35 @@ export const MessagesContainer = ({ projectId, activeFragment, setActiveFragment
                     onCancelThinking={handleCancel}
                 />
             </div>
+
+            <AlertDialog open={!!restoreTarget} onOpenChange={(open) => !open && setRestoreTarget(null)}>
+                <AlertDialogContent className="rounded-2xl border border-border shadow-float">
+                    <AlertDialogHeader>
+                        <AlertDialogTitle className="text-xl">Restore this version?</AlertDialogTitle>
+                        <AlertDialogDescription className="text-muted-foreground">
+                            Make &ldquo;{restoreTarget?.title}&rdquo; the active base for future edits. Your newer versions stay saved in history, and this does not use a credit.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter className="gap-2">
+                        <AlertDialogCancel disabled={restoreVersion.isPending} className="rounded-xl">
+                            Cancel
+                        </AlertDialogCancel>
+                        <AlertDialogAction
+                            disabled={restoreVersion.isPending}
+                            onClick={() =>
+                                restoreTarget &&
+                                restoreVersion.mutate({
+                                    projectId,
+                                    fragmentId: restoreTarget.id,
+                                })
+                            }
+                            className="rounded-xl"
+                        >
+                            {restoreVersion.isPending ? "Restoring…" : "Restore version"}
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     );
 };

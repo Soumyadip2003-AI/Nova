@@ -27,10 +27,17 @@ import {
     ResizablePanel,
     ResizablePanelGroup,
 } from "@/components/ui/resizable";
-import { convertFilesToTreeItems } from "@/lib/utils";
+import { convertFilesToTreeItems, cn } from "@/lib/utils";
+import { diffLines } from "@/lib/diff";
 import { TreeView } from "./tree-view";
 
 type FileCollection = { [path: string]: string };
+
+export interface VersionSnapshot {
+    id: string;
+    label: string;
+    files: FileCollection;
+}
 
 // React logo SVG component
 const ReactIcon = ({ className }: { className?: string }) => (
@@ -154,35 +161,108 @@ const FileBreadcrumb = ({ filePath, onNavigate }: FileBreadcrumbProps) => {
 
 interface FileExplorerProps {
     files: FileCollection;
+    activeVersionId?: string;
+    versions?: VersionSnapshot[];
 }
 
-export const FileExplorer = ({ files }: FileExplorerProps) => {
+export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExplorerProps) => {
     const [selectedFile, setSelectedFile] = useState<string | null>(() => {
         const fileKeys = Object.keys(files);
         return fileKeys.length > 0 ? fileKeys[0] : null;
     });
     const [copied, setCopied] = useState(false);
+    const [viewMode, setViewMode] = useState<"code" | "diff">("code");
+
+    const comparableVersions = useMemo(
+        () => versions.filter((v) => v.id !== activeVersionId),
+        [versions, activeVersionId],
+    );
+
+    const defaultCompareId = useMemo(() => {
+        if (!comparableVersions.length) return "";
+        const activeIdx = versions.findIndex((v) => v.id === activeVersionId);
+        if (activeIdx > 0) return versions[activeIdx - 1].id;
+        return comparableVersions[comparableVersions.length - 1].id;
+    }, [versions, activeVersionId, comparableVersions]);
+
+    const [compareId, setCompareId] = useState<string>(defaultCompareId);
+    const effectiveCompareId = comparableVersions.some((v) => v.id === compareId)
+        ? compareId
+        : defaultCompareId;
+
+    const compareVersion = useMemo(
+        () => comparableVersions.find((v) => v.id === effectiveCompareId) ?? null,
+        [comparableVersions, effectiveCompareId],
+    );
+
+    const canDiff = comparableVersions.length > 0;
+    const isDiffMode = canDiff && viewMode === "diff";
+
+    const diffStatusByFile = useMemo(() => {
+        const map = new Map<string, "added" | "modified" | "deleted">();
+        if (!compareVersion) return map;
+        const prev = compareVersion.files;
+        const allPaths = new Set([...Object.keys(prev), ...Object.keys(files)]);
+        for (const path of allPaths) {
+            const inPrev = path in prev;
+            const inCurr = path in files;
+            if (!inPrev && inCurr) map.set(path, "added");
+            else if (inPrev && !inCurr) map.set(path, "deleted");
+            else if (prev[path] !== files[path]) map.set(path, "modified");
+        }
+        return map;
+    }, [files, compareVersion]);
+
+    const visibleFiles = useMemo(() => {
+        if (!isDiffMode || !compareVersion) return files;
+        const merged: FileCollection = { ...files };
+        for (const [path, status] of diffStatusByFile.entries()) {
+            if (status === "deleted" && !(path in merged)) {
+                merged[path] = "";
+            }
+        }
+        return merged;
+    }, [files, isDiffMode, compareVersion, diffStatusByFile]);
 
     const treeData = useMemo(() => {
-        return convertFilesToTreeItems(files);
-    }, [files]);
+        return convertFilesToTreeItems(visibleFiles);
+    }, [visibleFiles]);
+
+    const activeFile = selectedFile && selectedFile in visibleFiles
+        ? selectedFile
+        : Object.keys(visibleFiles)[0] ?? null;
+
+    const computedDiff = useMemo(() => {
+        if (!isDiffMode || !activeFile || !compareVersion) return [];
+        return diffLines(compareVersion.files[activeFile] ?? "", files[activeFile] ?? "");
+    }, [isDiffMode, activeFile, compareVersion, files]);
+
+    const diffCounts = useMemo(() => {
+        let added = 0;
+        let removed = 0;
+        for (const line of computedDiff) {
+            if (line.type === "add") added++;
+            else if (line.type === "remove") removed++;
+        }
+        return { added, removed };
+    }, [computedDiff]);
 
     const handleFileSelect = useCallback(
         (filePath: string) => {
-            if (files[filePath]) {
+            if (filePath in visibleFiles) {
                 setSelectedFile(filePath);
             }
         },
-        [files]
+        [visibleFiles]
     );
 
     const handleCopy = useCallback(async () => {
-        if (selectedFile && files[selectedFile]) {
-            await navigator.clipboard.writeText(files[selectedFile]);
+        if (activeFile && files[activeFile] !== undefined) {
+            await navigator.clipboard.writeText(files[activeFile]);
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         }
-    }, [selectedFile, files]);
+    }, [activeFile, files]);
 
     const handleDownloadAll = useCallback(async () => {
         const zip = new JSZip();
@@ -209,22 +289,108 @@ export const FileExplorer = ({ files }: FileExplorerProps) => {
     return (
         <ResizablePanelGroup direction="horizontal">
             <ResizablePanel defaultSize={30} minSize={20} className="bg-card">
-                <TreeView
-                    data={treeData}
-                    value={selectedFile}
-                    onSelect={handleFileSelect}
-                />
+                <div className="flex h-full flex-col">
+                    {isDiffMode && diffStatusByFile.size > 0 && (
+                        <div className="border-b border-border px-3 py-2">
+                            <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">
+                                Changed files ({diffStatusByFile.size})
+                            </p>
+                            <div className="flex max-h-36 flex-col gap-0.5 overflow-auto">
+                                {[...diffStatusByFile.entries()].map(([path, status]) => (
+                                    <button
+                                        key={path}
+                                        type="button"
+                                        onClick={() => setSelectedFile(path)}
+                                        className={cn(
+                                            "flex items-center justify-between gap-2 rounded-md px-2 py-1 text-left font-mono text-xs transition-colors hover:bg-muted",
+                                            activeFile === path && "bg-muted font-medium text-foreground",
+                                        )}
+                                    >
+                                        <span className="truncate">{path}</span>
+                                        <span
+                                            className={cn(
+                                                "shrink-0 font-bold",
+                                                status === "added" && "text-success-strong",
+                                                status === "deleted" && "text-destructive",
+                                                status === "modified" && "text-foreground",
+                                            )}
+                                        >
+                                            {status === "added" ? "+" : status === "deleted" ? "-" : "~"}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    <div className="min-h-0 flex-1 overflow-auto">
+                        <TreeView
+                            data={treeData}
+                            value={activeFile}
+                            onSelect={handleFileSelect}
+                        />
+                    </div>
+                </div>
             </ResizablePanel>
             <ResizableHandle className="bg-border focus-visible:ring-2 focus-visible:ring-ring" />
             <ResizablePanel defaultSize={70} minSize={40}>
-                {selectedFile && files[selectedFile] ? (
+                {activeFile ? (
                     <div className="h-full w-full flex flex-col">
-                        <div className="flex items-center justify-between gap-x-2 border-b border-border bg-card px-3 py-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
                             <FileBreadcrumb
-                                filePath={selectedFile}
+                                filePath={activeFile}
                                 onNavigate={handleFileSelect}
                             />
-                            <div className="flex shrink-0 items-center gap-1">
+                            <div className="flex shrink-0 items-center gap-1.5">
+                                {canDiff && (
+                                    <>
+                                        {isDiffMode && (
+                                            <select
+                                                aria-label="Compare with version"
+                                                value={effectiveCompareId}
+                                                onChange={(e) => setCompareId(e.target.value)}
+                                                className="h-8 max-w-[140px] rounded-full border border-border bg-muted px-2.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                            >
+                                                {comparableVersions.map((v) => (
+                                                    <option key={v.id} value={v.id}>
+                                                        vs {v.label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        )}
+                                        <div
+                                            role="group"
+                                            aria-label="Code view mode"
+                                            className="inline-flex h-8 items-center rounded-full bg-muted p-0.5"
+                                        >
+                                            <button
+                                                type="button"
+                                                onClick={() => setViewMode("code")}
+                                                aria-pressed={!isDiffMode}
+                                                className={cn(
+                                                    "h-7 rounded-full px-2.5 text-xs font-medium transition-colors",
+                                                    !isDiffMode
+                                                        ? "bg-card text-foreground shadow-[0_1px_3px_rgba(11,27,51,.14)]"
+                                                        : "text-muted-foreground hover:text-foreground",
+                                                )}
+                                            >
+                                                Code
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setViewMode("diff")}
+                                                aria-pressed={isDiffMode}
+                                                className={cn(
+                                                    "h-7 rounded-full px-2.5 text-xs font-medium transition-colors",
+                                                    isDiffMode
+                                                        ? "bg-card text-foreground shadow-[0_1px_3px_rgba(11,27,51,.14)]"
+                                                        : "text-muted-foreground hover:text-foreground",
+                                                )}
+                                            >
+                                                Diff
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
                                 <Hint text="Download all files" side="bottom">
                                     <Button
                                         variant="ghost"
@@ -242,6 +408,7 @@ export const FileExplorer = ({ files }: FileExplorerProps) => {
                                         size="icon"
                                         className="size-8 shrink-0 rounded-xl hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                                         onClick={handleCopy}
+                                        disabled={files[activeFile] === undefined}
                                         aria-label={copied ? "Copied" : "Copy this file"}
                                     >
                                         {copied ? (
@@ -256,13 +423,66 @@ export const FileExplorer = ({ files }: FileExplorerProps) => {
                         <div
                             tabIndex={0}
                             role="region"
-                            aria-label={`Code of ${selectedFile}`}
+                            aria-label={`${isDiffMode ? "Diff" : "Code"} of ${activeFile}`}
                             className="min-h-0 flex-1 overflow-auto bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                         >
-                            <CodeView
-                                code={files[selectedFile]}
-                                lang={getLanguageFromExtension(selectedFile)}
-                            />
+                            {isDiffMode ? (
+                                <div className="min-w-full font-mono text-[13px] leading-6">
+                                    <div className="flex items-center justify-between border-b border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
+                                        <span>
+                                            Comparing with {compareVersion?.label}
+                                        </span>
+                                        <span className="flex items-center gap-2 font-mono">
+                                            <span className="text-success-strong">+{diffCounts.added}</span>
+                                            <span className="text-destructive">-{diffCounts.removed}</span>
+                                        </span>
+                                    </div>
+                                    {diffCounts.added === 0 && diffCounts.removed === 0 ? (
+                                        <div className="p-6 text-center font-sans text-sm text-muted-foreground">
+                                            No changes in this file compared to {compareVersion?.label}.
+                                        </div>
+                                    ) : (
+                                        <table className="w-full border-collapse">
+                                            <tbody>
+                                                {computedDiff.map((line, idx) => (
+                                                    <tr
+                                                        key={idx}
+                                                        className={cn(
+                                                            line.type === "add" && "bg-success-soft",
+                                                            line.type === "remove" && "bg-destructive-soft",
+                                                        )}
+                                                    >
+                                                        <td className="w-10 select-none border-r border-border/50 px-2 text-right text-[11px] text-muted-foreground">
+                                                            {line.oldLine ?? ""}
+                                                        </td>
+                                                        <td className="w-10 select-none border-r border-border/50 px-2 text-right text-[11px] text-muted-foreground">
+                                                            {line.newLine ?? ""}
+                                                        </td>
+                                                        <td
+                                                            className={cn(
+                                                                "w-5 select-none px-1.5 text-center font-bold",
+                                                                line.type === "add" && "text-success-strong",
+                                                                line.type === "remove" && "text-destructive",
+                                                                line.type === "context" && "text-muted-foreground",
+                                                            )}
+                                                        >
+                                                            {line.type === "add" ? "+" : line.type === "remove" ? "-" : " "}
+                                                        </td>
+                                                        <td className="whitespace-pre px-2 text-foreground">
+                                                            {line.text}
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    )}
+                                </div>
+                            ) : (
+                                <CodeView
+                                    code={files[activeFile] ?? ""}
+                                    lang={getLanguageFromExtension(activeFile)}
+                                />
+                            )}
                         </div>
                     </div>
                 ) : (

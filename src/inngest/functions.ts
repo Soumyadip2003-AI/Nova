@@ -456,7 +456,7 @@ export const codeAgentFunction = inngest.createFunction(
         if (check.ok) {
           // Errors only a browser sees (invalid HTML nesting, hydration). Its
           // own step: verify-N can use most of a step's 300 seconds.
-          const browserIssues = await step.run(`browser-check-${attempt}`, () => browserCheck(sandboxId));
+          const browserIssues = await step.run(`browser-check-${attempt}`, () => browserCheck(sandboxId, changed));
           if (browserIssues.length) check = { ok: false, problems: browserIssues };
         }
         if (check.ok) {

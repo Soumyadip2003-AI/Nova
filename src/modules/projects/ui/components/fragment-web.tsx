@@ -5,7 +5,26 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useTRPC } from "@/trpc/client";
-import { ExternalLinkIcon, RefreshCcwIcon, CopyIcon, CheckIcon, GlobeIcon, Loader2Icon } from "lucide-react";
+import {
+    ExternalLinkIcon,
+    RefreshCcwIcon,
+    CopyIcon,
+    CheckIcon,
+    GlobeIcon,
+    Loader2Icon,
+    MonitorIcon,
+    TabletIcon,
+    SmartphoneIcon,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+
+type ViewportMode = "desktop" | "tablet" | "mobile";
+
+const VIEWPORTS: Array<{ id: ViewportMode; label: string; width?: number; icon: typeof MonitorIcon }> = [
+    { id: "desktop", label: "Desktop view", icon: MonitorIcon },
+    { id: "tablet", label: "Tablet view (768px)", width: 768, icon: TabletIcon },
+    { id: "mobile", label: "Mobile view (390px)", width: 390, icon: SmartphoneIcon },
+];
 import { Button } from "@/components/ui/button";
 import { Hint } from "@/components/hint";
 
@@ -45,6 +64,8 @@ export function FragmentWeb({ data }: Props) {
     const [copied, setCopied] = useState(false);
     const [loadError, setLoadError] = useState(false);
     const [isLoading, setIsLoading] = useState(!!url);
+    const [viewport, setViewport] = useState<ViewportMode>("desktop");
+    const activeViewport = VIEWPORTS.find((v) => v.id === viewport) ?? VIEWPORTS[0];
 
     const onRefresh = () => {
         setFragmentKey((prev) => prev + 1);
@@ -84,6 +105,34 @@ export function FragmentWeb({ data }: Props) {
                     <span className="truncate font-mono text-xs text-muted-foreground">
                         {url}
                     </span>
+                </div>
+
+                <div
+                    role="group"
+                    aria-label="Preview viewport size"
+                    className="hidden h-9 shrink-0 items-center rounded-full bg-muted p-0.5 sm:inline-flex"
+                >
+                    {VIEWPORTS.map(({ id, label, icon: Icon }) => {
+                        const active = viewport === id;
+                        return (
+                            <Hint key={id} text={label} side="bottom">
+                                <button
+                                    type="button"
+                                    onClick={() => setViewport(id)}
+                                    aria-label={label}
+                                    aria-pressed={active}
+                                    className={cn(
+                                        "inline-flex size-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                        active
+                                            ? "bg-card text-foreground shadow-[0_1px_3px_rgba(11,27,51,.14)]"
+                                            : "text-muted-foreground hover:text-foreground",
+                                    )}
+                                >
+                                    <Icon className="size-4" aria-hidden />
+                                </button>
+                            </Hint>
+                        );
+                    })}
                 </div>
 
                 <Hint text={copied ? "Copied" : "Copy link"} side="bottom">
@@ -182,19 +231,37 @@ export function FragmentWeb({ data }: Props) {
                         )}
 
                         {url ? (
-                            <iframe
-                                key={fragmentKey}
-                                className="h-full w-full bg-white"
-                                sandbox="allow-forms allow-scripts allow-same-origin"
-                                loading="lazy"
-                                src={url}
-                                onLoad={() => setIsLoading(false)}
-                                onError={() => {
-                                    setLoadError(true);
-                                    setIsLoading(false);
-                                }}
-                                title="Preview of your app"
-                            />
+                            <div
+                                className={cn(
+                                    "flex h-full w-full flex-col items-center overflow-auto",
+                                    viewport !== "desktop" && "bg-muted px-4 py-3",
+                                )}
+                            >
+                                {activeViewport.width && (
+                                    <span className="mb-2 shrink-0 font-mono text-[11px] text-muted-foreground">
+                                        {activeViewport.width} px
+                                    </span>
+                                )}
+                                <iframe
+                                    key={fragmentKey}
+                                    style={activeViewport.width ? { width: `${activeViewport.width}px` } : undefined}
+                                    className={cn(
+                                        "min-h-0 flex-1 bg-white transition-[width] duration-200",
+                                        viewport === "desktop" && "h-full w-full",
+                                        viewport === "tablet" && "max-w-full rounded-xl border border-border shadow-sm",
+                                        viewport === "mobile" && "max-w-full rounded-2xl border border-border shadow-sm",
+                                    )}
+                                    sandbox="allow-forms allow-scripts allow-same-origin"
+                                    loading="lazy"
+                                    src={url}
+                                    onLoad={() => setIsLoading(false)}
+                                    onError={() => {
+                                        setLoadError(true);
+                                        setIsLoading(false);
+                                    }}
+                                    title="Preview of your app"
+                                />
+                            </div>
                         ) : (
                             <div className="flex h-full items-center justify-center p-8">
                                 <p className="text-sm text-muted-foreground">This version has no preview link.</p>
