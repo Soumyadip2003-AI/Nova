@@ -23,7 +23,7 @@ export interface ProjectSettingsDialogProps {
 }
 
 const tabTriggerClass =
-    "h-8 flex-1 gap-2 rounded-full border-0 px-4 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_3px_rgba(11,27,51,.14)]";
+    "h-8 flex-1 gap-1.5 rounded-full border-0 px-2.5 text-xs font-medium text-muted-foreground shadow-none sm:gap-2 sm:px-4 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_3px_rgba(11,27,51,.14)]";
 
 export function ProjectSettingsDialog({
     projectId,

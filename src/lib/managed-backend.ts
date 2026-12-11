@@ -322,9 +322,14 @@ export async function connectSupabaseBackend(input: {
                 `Supabase returned a server error (HTTP ${res.status}). Check your project status and try again.`,
             );
         }
-        if (res.status === 403) {
+        if (res.status === 401 || res.status === 403) {
             throw new Error(
-                "Supabase rejected the provided API key (HTTP 403). Verify your Project URL and Anon Key.",
+                `Supabase rejected the provided API key (HTTP ${res.status}). Verify your Project URL and Anon Key.`,
+            );
+        }
+        if (res.status === 404) {
+            throw new Error(
+                "Supabase project could not be found (HTTP 404). Verify your Project URL.",
             );
         }
 

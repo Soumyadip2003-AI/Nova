@@ -83,6 +83,14 @@ const invalidPgUrls = [
     "postgresql://user:pass@172.16.0.1/db",
     "postgresql://user:pass@172.31.255.254/db",
     "postgresql://user:pass@db.internal:5432/db",
+    "postgresql://user:pass@localhost./db",
+    "postgresql://user:pass@169.254.169.254./db",
+    "postgresql://user:pass@127.1/db",
+    "postgresql://user:pass@0177.0.0.1/db",
+    "postgresql://user:pass@0x7f000001/db",
+    "postgresql://user:pass@2130706433/db",
+    "postgresql://user:pass@127%2e0%2e0%2e1/db",
+    "postgresql://user:pass@postgres/db",
 ];
 
 for (const candidate of invalidPgUrls) {

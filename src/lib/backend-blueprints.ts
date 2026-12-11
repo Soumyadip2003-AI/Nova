@@ -4,7 +4,11 @@ const SUPABASE_HOSTNAME_RE = /^([a-z0-9-]{6,63})\.supabase\.co$/;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
 function isPrivateOrMetadataHost(rawHostname: string): boolean {
-    const host = rawHostname.replace(/^\[|\]$/g, "").trim().toLowerCase();
+    const host = rawHostname
+        .replace(/^\[|\]$/g, "")
+        .trim()
+        .replace(/\.+$/, "")
+        .toLowerCase();
     if (!host) return true;
 
     if (
@@ -44,6 +48,12 @@ function isPrivateOrMetadataHost(rawHostname: string): boolean {
         ) {
             return true;
         }
+        return false;
+    }
+
+    // Reject bare single-label or numeric hosts with no dots (e.g. internal service names like "db" or numeric aliases)
+    if (!host.includes(".") || /^\d+$/.test(host)) {
+        return true;
     }
 
     return false;
@@ -152,12 +162,35 @@ export function validatePostgresUrl(
         };
     }
 
-    const host = parsed.hostname.replace(/^\[|\]$/g, "").trim();
-    if (!host) {
+    const rawHost = parsed.host;
+    const rawHostname = parsed.hostname.replace(/^\[|\]$/g, "").trim();
+    if (!rawHostname) {
         return { ok: false, error: "PostgreSQL URL must include a database host." };
     }
+    if (rawHost.includes("%") || rawHostname.includes("%")) {
+        return {
+            ok: false,
+            error: "PostgreSQL host cannot contain percent-encoded characters.",
+        };
+    }
 
-    if (isPrivateOrMetadataHost(host)) {
+    // Re-parse under https:// so WHATWG normalizes shorthand, octal, hex, and decimal IPv4 aliases
+    let normalizedHostname: string;
+    try {
+        const special = new URL(`https://${rawHost}`);
+        normalizedHostname = special.hostname
+            .replace(/^\[|\]$/g, "")
+            .replace(/\.+$/, "")
+            .toLowerCase();
+    } catch {
+        return { ok: false, error: "PostgreSQL URL contains an invalid host." };
+    }
+
+    if (!normalizedHostname || normalizedHostname.includes("%")) {
+        return { ok: false, error: "PostgreSQL URL contains an invalid host." };
+    }
+
+    if (isPrivateOrMetadataHost(normalizedHostname)) {
         return {
             ok: false,
             error: "PostgreSQL host cannot point to localhost, private networks, or cloud metadata addresses.",
