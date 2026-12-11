@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { prisma } from "@/lib/db";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { isEnvFilePath } from "@/lib/env-filter";
 import { readSandboxLogs, writeSandboxFile } from "@/lib/sandbox-sync";
 
 const relativeFilePathSchema = z
@@ -25,6 +26,13 @@ export const sandboxRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
+            if (isEnvFilePath(input.path)) {
+                throw new TRPCError({
+                    code: "BAD_REQUEST",
+                    message: "Environment files (.env*) cannot be edited directly. Manage secrets in Project Secrets.",
+                });
+            }
+
             const fragment = await prisma.fragment.findFirst({
                 where: {
                     id: input.fragmentId,

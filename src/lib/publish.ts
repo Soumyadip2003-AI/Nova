@@ -1,4 +1,5 @@
 import "server-only";
+import { isEnvFilePath } from "@/lib/env-filter";
 
 export const GITHUB_REPO_NAME_REGEX = /^[a-zA-Z0-9._-]+$/;
 export const VERCEL_PROJECT_NAME_REGEX = /^[a-z0-9](?:[a-z0-9-]{0,98}[a-z0-9])?$/;
@@ -91,6 +92,7 @@ function sanitizeFiles(files: Record<string, string>): Array<[string, string]> {
     for (const [rawPath, content] of Object.entries(files)) {
         const normalized = normalizeFilePath(rawPath);
         if (!normalized || typeof content !== "string") continue;
+        if (isEnvFilePath(normalized)) continue;
         entries.push([normalized, content]);
     }
     if (entries.length === 0) {
