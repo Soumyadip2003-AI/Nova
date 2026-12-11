@@ -18,7 +18,8 @@ const shortCommand = (cmd: string) => {
   return `\`${line.length > 80 ? `${line.slice(0, 80)}…` : line}\``;
 };
 
-import { PROMPT, RESPONSE_PROMPT, FRAGMENT_TITLE_PROMPT } from '@/prompt';
+import { buildSystemPrompt, RESPONSE_PROMPT, FRAGMENT_TITLE_PROMPT } from '@/prompt';
+import { isDesignPresetId } from '@/lib/design-presets';
 import { prisma } from '@/lib/db';
 import {
   createThinkingMessage,
@@ -162,14 +163,23 @@ export const codeAgentFunction = inngest.createFunction(
       }
     });
 
-    // Get project name for later use
-    const projectName = await step.run("get-project-name", async () => {
+    // Get project name and design preset for later use
+    const projectMeta = await step.run("get-project-name", async () => {
       const project = await prisma.project.findUnique({
         where: { id: event.data.projectId },
-        select: { name: true },
+        select: { name: true, designPreset: true },
       });
-      return project?.name || "Fragment";
+      return {
+        name: project?.name || "Fragment",
+        designPreset: project?.designPreset ?? null,
+      };
     });
+    const projectName = projectMeta.name;
+    const designPreset = isDesignPresetId(event.data.designPreset)
+      ? event.data.designPreset
+      : isDesignPresetId(projectMeta.designPreset)
+      ? projectMeta.designPreset
+      : null;
 
     // Failures here are retried by Inngest; cleanup and the refund happen once,
     // in onFailure, instead of on every attempt.
@@ -253,7 +263,7 @@ export const codeAgentFunction = inngest.createFunction(
 
     const codeAgent = createAgent<AgentState>({
       name: "code-agent",
-      system: PROMPT,
+      system: buildSystemPrompt({ designPreset }),
       description: "An expert coding agent",
       model: buildAgentModel(selectedModel, event.data.effort),
       tools:[

@@ -1,4 +1,5 @@
 import { EFFORTS } from "@/lib/models";
+import { DESIGN_PRESET_IDS } from "@/lib/design-presets";
 import { attachmentProblem, attachmentsSchema } from "@/lib/attachments";
 import { inngest } from "@/inngest/client";
 import { prisma } from "@/lib/db";
@@ -57,6 +58,7 @@ export const projectsRouter = createTRPCRouter({
                 .max(10000, { message: "Value is too long" }),
                 model: z.string().optional(),
                 effort: z.enum(EFFORTS).optional(),
+                designPreset: z.enum(DESIGN_PRESET_IDS).optional(),
                 attachments: attachmentsSchema.optional(),
             }),
         )
@@ -92,6 +94,7 @@ export const projectsRouter = createTRPCRouter({
                     userId:ctx.auth.userId,
                     name: projectName,
                     model: selectedModel,
+                    designPreset: input.designPreset,
                     messages: {
                         create: {
                             content: input.value,
@@ -112,6 +115,7 @@ export const projectsRouter = createTRPCRouter({
                         userId: ctx.auth.userId,
                         model: selectedModel,
                         effort: input.effort,
+                        designPreset: input.designPreset,
                         attachments,
                     }
                 });
@@ -260,6 +264,7 @@ export const projectsRouter = createTRPCRouter({
                     userId: ctx.auth.userId,
                     name: copyName,
                     model: existing.model,
+                    designPreset: existing.designPreset,
                     ...(latestFragment
                         ? {
                               messages: {

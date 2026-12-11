@@ -1,3 +1,5 @@
+import { formatDesignPresetPrompt } from "@/lib/design-presets";
+
 export const PROMPT = `
 You are a senior software engineer working in a sandboxed Next.js 15.3.4 environment.
 
@@ -149,3 +151,31 @@ The title should be:
 
 Only return the raw title.
 `;
+
+const MODERN_UI_TASTE_RULES = `Modern React 19 / Next.js 15 & Responsive UI Rules:
+- Mobile-First, Zero Horizontal Overflow: Design from 390px viewports upward using flex-wrap, min-w-0, and responsive grids so toolbars, cards, and tables never cause horizontal overflow.
+- Realistic Domain Copy: Use concrete, domain-authentic names, labels, metrics, and microcopy. Never output Lorem Ipsum, "John Doe", or placeholder stubs.
+- Accessible Contrast & Semantics: Maintain WCAG AA contrast across text, muted labels, badges, inputs, and buttons. Use semantic HTML landmarks, explicit labels, keyboard-accessible controls, and visible focus-visible rings.
+- Tabular Numerals: Apply Tailwind's tabular-nums class to every KPI, price, counter, duration, percentage, and numeric table column so digits align cleanly.
+- React 19 Compatibility: Never install or use deprecated React 18-only packages such as react-beautiful-dnd, react-virtualized, or ReactDOM.render. Implement drag-and-drop with native HTML5 drag-and-drop (draggable, onDragStart, onDragOver, onDrop) plus accessible move controls, or a React 19-compatible library.
+- Complete Interactive States: Implement real empty, loading, filtering, and feedback states rather than static placeholders.`;
+
+export type BuildSystemPromptOptions = {
+  designPreset?: string | null;
+  backendBlueprint?: string | null;
+};
+
+export function buildSystemPrompt(options?: BuildSystemPromptOptions): string {
+  const sections = [
+    PROMPT.trim(),
+    MODERN_UI_TASTE_RULES,
+    formatDesignPresetPrompt(options?.designPreset),
+  ];
+
+  const blueprint = options?.backendBlueprint?.trim();
+  if (blueprint) {
+    sections.push(blueprint);
+  }
+
+  return sections.join("\n\n");
+}

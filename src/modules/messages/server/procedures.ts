@@ -201,6 +201,7 @@ export const messagesRouter = createTRPCRouter({
                         userId: ctx.auth.userId,
                         model: projectModel,
                         effort: input.effort,
+                        designPreset: existingproject.designPreset ?? undefined,
                         attachments,
                     }
                 });
