@@ -57,6 +57,8 @@ export async function POST(request: NextRequest) {
     if (deletedId) {
       const { prisma } = await import("@/lib/db");
       await prisma.$transaction([
+        prisma.projectMember.deleteMany({ where: { userId: deletedId } }),
+        prisma.projectInvite.deleteMany({ where: { invitedBy: deletedId } }),
         prisma.project.deleteMany({ where: { userId: deletedId } }),
         prisma.usage.deleteMany({ where: { key: deletedId } }),
       ]);

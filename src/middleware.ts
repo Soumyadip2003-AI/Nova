@@ -26,6 +26,7 @@ const isPublicRoute = createRouteMatcher([
 // deny-by-default: anything under /api not listed as public needs a session.
 const isPrivatePage = createRouteMatcher([
   "/projects(.*)",
+  "/invite(.*)",
   "/payment-success(.*)",
 ])
 

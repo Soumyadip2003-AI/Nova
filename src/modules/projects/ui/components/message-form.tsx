@@ -25,6 +25,7 @@ interface Props {
     onCancelThinking?: () => void;
     pickedElement?: PickedElement | null;
     onClearPickedElement?: () => void;
+    readOnly?: boolean;
 }
 
 const formSchema = z.object({
@@ -39,6 +40,7 @@ export const MessageForm = ({
     onCancelThinking,
     pickedElement,
     onClearPickedElement,
+    readOnly = false,
 }: Props) => {
     const trpc = useTRPC();
     const router = useRouter();
@@ -106,6 +108,7 @@ export const MessageForm = ({
     }));
 
     const onSubmit = async (values: z.infer<typeof formSchema>) => {
+        if (readOnly) return;
         if (references.uploading) {
             toast.info("Your files are still uploading. Send again in a moment.");
             return;
@@ -149,11 +152,11 @@ export const MessageForm = ({
         }
     }, [isCancelling, onCancelThinking, projectId]);
 
-    const isButtonDisabled = !form.formState.isValid && !isThinking;
+    const isButtonDisabled = readOnly || (!form.formState.isValid && !isThinking);
 
     // Global keyboard shortcut for cancel
     useEffect(() => {
-        if (!isThinking || isMobile) return;
+        if (readOnly || !isThinking || isMobile) return;
 
         const handleGlobalKeyDown = (e: KeyboardEvent) => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
@@ -165,7 +168,7 @@ export const MessageForm = ({
 
         document.addEventListener('keydown', handleGlobalKeyDown);
         return () => document.removeEventListener('keydown', handleGlobalKeyDown);
-    }, [isThinking, handleStopThinking, isMobile]);
+    }, [readOnly, isThinking, handleStopThinking, isMobile]);
 
     return (
         <Form {...form}>
@@ -177,14 +180,21 @@ export const MessageForm = ({
                     totalCredits={usage.totalCredits}
                 />
             )}
+            {readOnly && (
+                <p className="mb-2 text-xs font-medium text-muted-foreground">
+                    You have view access to this project
+                </p>
+            )}
             <form
                 onSubmit={form.handleSubmit(onSubmit)}
-                {...references.dropProps}
+                {...(readOnly ? {} : references.dropProps)}
                 className={cn(
                     "rounded-[20px] bg-card shadow-[inset_0_0_0_1px_var(--border),0_8px_24px_-16px_rgba(11,27,51,.3)]",
-                    (isFocused || references.dragging) && "ring-2 ring-ring/60"
+                    readOnly && "opacity-75",
+                    !readOnly && (isFocused || references.dragging) && "ring-2 ring-ring/60"
                 )}
                 onKeyDown={(e) => {
+                    if (readOnly) return;
                     if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !isMobile) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -216,16 +226,23 @@ export const MessageForm = ({
                                 minRows={2}
                                 maxRows={8}
                                 {...field}
-                                readOnly={isThinking}
+                                disabled={readOnly}
+                                readOnly={isThinking || readOnly}
                                 className={cn(
                                     "w-full resize-none border-none bg-transparent text-[15px] leading-relaxed outline-none",
                                     "placeholder:text-muted-foreground",
-                                    isThinking && "cursor-not-allowed text-muted-foreground"
+                                    (isThinking || readOnly) && "cursor-not-allowed text-muted-foreground"
                                 )}
                                 onFocus={() => setIsFocused(true)}
                                 onBlur={() => setIsFocused(false)}
-                                onPaste={references.onPaste}
-                                placeholder={isThinking ? "Nova is working on it" : "Ask for a change, in plain words"}
+                                onPaste={readOnly ? undefined : references.onPaste}
+                                placeholder={
+                                    readOnly
+                                        ? "You have view access to this project"
+                                        : isThinking
+                                          ? "Nova is working on it"
+                                          : "Ask for a change, in plain words"
+                                }
                             />
                         )}
                     />
@@ -235,17 +252,17 @@ export const MessageForm = ({
                     cannot shrink, and on one line they ran under the Send button. */}
                 <div className="@container flex items-end justify-between gap-2 px-3 pb-3 pt-1.5">
                     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                        <AttachButton state={references} disabled={isThinking} />
+                        <AttachButton state={references} disabled={isThinking || readOnly} />
                         <ModelSelector
                             value={project.model || "gpt-4o-mini"}
                             onChange={(model) => updateModel.mutate({ id: projectId, model })}
-                            disabled={updateModel.isPending || isThinking}
+                            disabled={updateModel.isPending || isThinking || readOnly}
                         />
                         <EffortSelector
                             model={project.model || "gpt-4o-mini"}
                             value={effort}
                             onChange={setEffort}
-                            disabled={isThinking}
+                            disabled={isThinking || readOnly}
                         />
                         {/* Shown only when this row has room for it: sized by the viewport, it
                             squeezed into a column and ran under the Send/Stop button in the narrow chat panel. */}
@@ -255,7 +272,7 @@ export const MessageForm = ({
                         </p>
                     </div>
 
-                    {isThinking ? (
+                    {isThinking && !readOnly ? (
                         <Button
                             type="button"
                             onClick={handleStopThinking}

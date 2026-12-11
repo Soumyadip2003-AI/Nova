@@ -9,6 +9,7 @@ import { TRPCError } from "@trpc/server";
 import { after } from "next/server";
 import { EFFORTS } from "@/lib/models";
 import { attachmentProblem, attachmentsSchema } from "@/lib/attachments";
+import { requireProjectAccess } from "@/lib/project-access";
 
 export const messagesRouter = createTRPCRouter({
     getMany:protectedProcedure
@@ -18,12 +19,10 @@ export const messagesRouter = createTRPCRouter({
             }),
         )
     .query(async({input,ctx})=>{
+        await requireProjectAccess(input.projectId, ctx.auth.userId, "VIEWER");
         const messages = await prisma.message.findMany({
             where:{
                 projectId: input.projectId,
-                project:{
-                     userId: ctx.auth.userId,
-                }
             },
             orderBy:{
                 updatedAt: "asc",
@@ -38,7 +37,7 @@ export const messagesRouter = createTRPCRouter({
         if (messages.some((m) => m.type === "THINKING" && isStalled(m))) {
             await stopStalledBuilds(Date.now(), input.projectId);
             return prisma.message.findMany({
-                where: { projectId: input.projectId, project: { userId: ctx.auth.userId } },
+                where: { projectId: input.projectId },
                 orderBy: { updatedAt: "asc" },
                 include: { fragment: true },
             });
@@ -57,21 +56,11 @@ export const messagesRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            // Verify the project belongs to the user and get its model
-            const existingproject = await prisma.project.findUnique({
-                where: {
-                    id: input.projectId,
-                    userId: ctx.auth.userId,
-                },
-                select: {
-                    id: true,
-                    model: true,
-                },
-            });
-
-            if (!existingproject) {
-                throw new TRPCError( {code: "NOT_FOUND", message: "Project not found"})
-            }
+            const { project: existingproject } = await requireProjectAccess(
+                input.projectId,
+                ctx.auth.userId,
+                "EDITOR",
+            );
 
             // Get the project's selected model
             // A project keeps its model, but a user who left Pro must not keep
