@@ -8,6 +8,15 @@ import { protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod"
 import { TRPCError } from "@trpc/server";
 
+function omitProjectTokens<
+    T extends { githubTokenEnc?: string | null; vercelTokenEnc?: string | null },
+>(project: T): Omit<T, "githubTokenEnc" | "vercelTokenEnc"> {
+    const copy: Partial<T> & Record<string, unknown> = { ...project };
+    delete copy.githubTokenEnc;
+    delete copy.vercelTokenEnc;
+    return copy as Omit<T, "githubTokenEnc" | "vercelTokenEnc">;
+}
+
 export const projectsRouter = createTRPCRouter({
     getMany: protectedProcedure
         .query(async ({ctx}) => {
@@ -34,7 +43,7 @@ export const projectsRouter = createTRPCRouter({
                 },
             });
             return projects.map((project) => ({
-                ...project,
+                ...omitProjectTokens(project),
                 isOwner: project.userId === ctx.auth.userId,
             }));
         }),
@@ -48,7 +57,7 @@ export const projectsRouter = createTRPCRouter({
                 ctx.auth.userId,
                 "VIEWER",
             );
-            return { ...project, role };
+            return { ...omitProjectTokens(project), role };
         }),
     create: protectedProcedure
         .input(
@@ -130,7 +139,7 @@ export const projectsRouter = createTRPCRouter({
                 });
             }
 
-            return createdProject;
+            return omitProjectTokens(createdProject);
 
         }),
     remove: protectedProcedure
@@ -226,7 +235,7 @@ export const projectsRouter = createTRPCRouter({
                 data: { model: input.model },
             });
 
-            return updatedProject;
+            return omitProjectTokens(updatedProject);
         }),
     rename: protectedProcedure
         .input(
@@ -237,10 +246,11 @@ export const projectsRouter = createTRPCRouter({
         )
         .mutation(async ({ input, ctx }) => {
             await requireProjectAccess(input.id, ctx.auth.userId, "EDITOR");
-            return prisma.project.update({
+            const updatedProject = await prisma.project.update({
                 where: { id: input.id },
                 data: { name: input.name },
             });
+            return omitProjectTokens(updatedProject);
         }),
     duplicate: protectedProcedure
         .input(z.object({ id: z.string().min(1, { message: "ID is required" }) }))
@@ -259,7 +269,8 @@ export const projectsRouter = createTRPCRouter({
             const base = existing.name.replace(/\s*\(copy\)$/, "").trim();
             const copyName = `${base.slice(0, 72)} (copy)`;
 
-            return prisma.project.create({
+            // Duplicated projects start fresh without copying linked GitHub/Vercel integrations or encrypted tokens.
+            const createdCopy = await prisma.project.create({
                 data: {
                     userId: ctx.auth.userId,
                     name: copyName,
@@ -285,6 +296,7 @@ export const projectsRouter = createTRPCRouter({
                         : {}),
                 },
             });
+            return omitProjectTokens(createdCopy);
         }),
     restoreVersion: protectedProcedure
         .input(

@@ -92,16 +92,6 @@ export const ProjectView = ({ projectId }: Props) => {
         }),
     );
 
-    const pushGithubMutation = useMutation(trpc.publish.pushToGithub.mutationOptions());
-    const deployVercelMutation = useMutation(trpc.publish.deployToVercel.mutationOptions());
-    const toggleShareMutation = useMutation(
-        trpc.publish.toggleShare.mutationOptions({
-            onSuccess: () => {
-                queryClient.invalidateQueries(trpc.projects.getOne.queryOptions({ id: projectId }));
-            },
-        }),
-    );
-
     const handleSaveFile = useCallback(
         async (path: string, content: string) => {
             if (!activeFragment) return { synced: false };
@@ -160,9 +150,6 @@ export const ProjectView = ({ projectId }: Props) => {
                             fragmentId={activeFragment?.id ?? null}
                             initialIsPublic={project.isPublic}
                             initialShareSlug={project.shareSlug}
-                            onPushGithub={(input) => pushGithubMutation.mutateAsync(input)}
-                            onDeployVercel={(input) => deployVercelMutation.mutateAsync(input)}
-                            onToggleShare={(input) => toggleShareMutation.mutateAsync(input)}
                         />
                     )}
                     <UserControl />
