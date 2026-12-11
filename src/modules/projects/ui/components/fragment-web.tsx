@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment } from "@/generated/prisma";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useTRPC } from "@/trpc/client";
@@ -17,7 +17,9 @@ import {
     SmartphoneIcon,
     TerminalIcon,
     XIcon,
+    MousePointerClickIcon,
 } from "lucide-react";
+import type { PickedElement } from "./element-picker";
 import { cn } from "@/lib/utils";
 
 type ViewportMode = "desktop" | "tablet" | "mobile";
@@ -34,14 +36,30 @@ interface Props {
     data: Fragment;
     onFetchLogs?: () => Promise<{ alive: boolean; logs: string }>;
     hasDbSnapshot?: boolean;
+    onPickElement?: (element: PickedElement) => void;
 }
 
 const iconButton =
     "size-9 rounded-xl p-0 text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
 
-export function FragmentWeb({ data, onFetchLogs, hasDbSnapshot }: Props) {
+export function FragmentWeb({ data, onFetchLogs, hasDbSnapshot, onPickElement }: Props) {
     const trpc = useTRPC();
     const queryClient = useQueryClient();
+    const [pickerActive, setPickerActive] = useState(false);
+    const [quickTarget, setQuickTarget] = useState("");
+
+    useEffect(() => {
+        if (!pickerActive || !onPickElement) return;
+        const onMessage = (event: MessageEvent) => {
+            const payload = event.data as { type?: string; element?: PickedElement } | null;
+            if (payload?.type === "nova:element-picked" && payload.element?.selector) {
+                onPickElement(payload.element);
+                setPickerActive(false);
+            }
+        };
+        window.addEventListener("message", onMessage);
+        return () => window.removeEventListener("message", onMessage);
+    }, [pickerActive, onPickElement]);
     // The URL changes when a stopped preview is started again.
     const [url, setUrl] = useState(data.sandboxUrl);
     const [fragmentKey, setFragmentKey] = useState(0);
@@ -183,6 +201,21 @@ export function FragmentWeb({ data, onFetchLogs, hasDbSnapshot }: Props) {
                     })}
                 </div>
 
+                {onPickElement && (
+                    <Hint text={pickerActive ? "Cancel element picker" : "Pick element for chat"} side="bottom">
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => setPickerActive((prev) => !prev)}
+                            aria-label={pickerActive ? "Cancel element picker" : "Pick element for chat"}
+                            aria-pressed={pickerActive}
+                            className={cn(iconButton, pickerActive && "bg-accent text-accent-foreground")}
+                        >
+                            <MousePointerClickIcon className="size-4" aria-hidden />
+                        </Button>
+                    </Hint>
+                )}
+
                 {onFetchLogs && (
                     <Hint text={logsOpen ? "Hide server logs" : "Server logs"} side="bottom">
                         <Button
@@ -235,6 +268,38 @@ export function FragmentWeb({ data, onFetchLogs, hasDbSnapshot }: Props) {
                     {copied ? "Link copied" : ""}
                 </span>
             </div>
+
+            {/* Element picker banner */}
+            {pickerActive && onPickElement && (
+                <form
+                    onSubmit={(e) => {
+                        e.preventDefault();
+                        const text = quickTarget.trim();
+                        if (!text) return;
+                        onPickElement({ tag: "element", text, selector: text });
+                        setQuickTarget("");
+                        setPickerActive(false);
+                    }}
+                    className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-accent/60 px-3 py-2 text-xs text-accent-foreground"
+                >
+                    <span>Click an element in the preview or describe the section to target:</span>
+                    <div className="flex items-center gap-1.5">
+                        <input
+                            type="text"
+                            value={quickTarget}
+                            onChange={(e) => setQuickTarget(e.target.value)}
+                            placeholder="e.g. header navbar, hero CTA"
+                            className="h-7 w-44 rounded-full border border-border bg-card px-2.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        />
+                        <button
+                            type="submit"
+                            className="h-7 rounded-full bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                        >
+                            Target
+                        </button>
+                    </div>
+                </form>
+            )}
 
             {/* Preview area */}
             <div className="relative min-h-0 flex-1">

@@ -3,12 +3,14 @@
 import { useIsMobile } from "@/hooks/use-mobile";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { MessagesContainer } from "../components/messages-container";
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
 import { useTRPC } from "@/trpc/client";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Fragment } from "@/generated/prisma";
 import { ProjectHeader } from "../components/project-header";
 import { FragmentWeb } from "../components/fragment-web";
+import { PublishDialog } from "../components/publish-dialog";
+import type { PickedElement } from "../components/element-picker";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EyeIcon, CodeIcon } from "lucide-react";
 import { FileExplorer, type VersionSnapshot } from "@/components/file-explorer";
@@ -61,18 +63,62 @@ const tabTriggerClass =
 export const ProjectView = ({ projectId }: Props) => {
     const [activeFragment, setActiveFragment] = useState<Fragment | null>(null);
     const [tabState, setTabState] = useState<"preview" | "code">("preview");
+    const [pickedElement, setPickedElement] = useState<PickedElement | null>(null);
     const trpc = useTRPC();
+    const queryClient = useQueryClient();
     // Side by side only from 1024px: below that the chat column was about 260px,
     // too narrow for the composer, so its pickers ran under the Send button.
     const isMobile = useIsMobile(1024);
 
     // Ensure project exists and is hydrated from server prefetch
-    useSuspenseQuery({
+    const { data: project } = useSuspenseQuery({
         ...trpc.projects.getOne.queryOptions({
             id: projectId,
         }),
         staleTime: 5 * 60 * 1000,
     });
+
+    const updateFileMutation = useMutation(
+        trpc.sandbox.updateFile.mutationOptions({
+            onSuccess: (res) => {
+                setActiveFragment((prev) => (prev ? { ...prev, files: res.files } : prev));
+                queryClient.invalidateQueries({
+                    queryKey: trpc.messages.getMany.queryKey({ projectId }),
+                });
+            },
+        }),
+    );
+
+    const pushGithubMutation = useMutation(trpc.publish.pushToGithub.mutationOptions());
+    const deployVercelMutation = useMutation(trpc.publish.deployToVercel.mutationOptions());
+    const toggleShareMutation = useMutation(
+        trpc.publish.toggleShare.mutationOptions({
+            onSuccess: () => {
+                queryClient.invalidateQueries(trpc.projects.getOne.queryOptions({ id: projectId }));
+            },
+        }),
+    );
+
+    const handleSaveFile = useCallback(
+        async (path: string, content: string) => {
+            if (!activeFragment) return { synced: false };
+            const res = await updateFileMutation.mutateAsync({
+                fragmentId: activeFragment.id,
+                path,
+                content,
+            });
+            return { synced: res.synced };
+        },
+        [activeFragment, updateFileMutation],
+    );
+
+    const handleFetchLogs = useCallback(async () => {
+        if (!activeFragment) return { alive: false, logs: "" };
+        return queryClient.fetchQuery({
+            ...trpc.sandbox.getLogs.queryOptions({ fragmentId: activeFragment.id }),
+            staleTime: 0,
+        });
+    }, [activeFragment, queryClient, trpc.sandbox.getLogs]);
 
     // Reuse cached messages to supply saved version snapshots to the diff viewer.
     const { data: messages } = useQuery({
@@ -104,6 +150,16 @@ export const ProjectView = ({ projectId }: Props) => {
                 </Suspense>
 
                 <div className="flex shrink-0 items-center gap-2">
+                    <PublishDialog
+                        projectId={project.id}
+                        projectName={project.name}
+                        fragmentId={activeFragment?.id ?? null}
+                        initialIsPublic={project.isPublic}
+                        initialShareSlug={project.shareSlug}
+                        onPushGithub={(input) => pushGithubMutation.mutateAsync(input)}
+                        onDeployVercel={(input) => deployVercelMutation.mutateAsync(input)}
+                        onToggleShare={(input) => toggleShareMutation.mutateAsync(input)}
+                    />
                     <UserControl />
                 </div>
             </header>
@@ -128,6 +184,8 @@ export const ProjectView = ({ projectId }: Props) => {
                                 projectId={projectId}
                                 activeFragment={activeFragment}
                                 setActiveFragment={setActiveFragment}
+                                pickedElement={pickedElement}
+                                onClearPickedElement={() => setPickedElement(null)}
                             />
                         </Suspense>
                     </section>
@@ -168,7 +226,13 @@ export const ProjectView = ({ projectId }: Props) => {
                             className="m-0 min-h-0 flex-1 overflow-hidden rounded-2xl bg-card shadow-float data-[state=inactive]:hidden"
                         >
                             {activeFragment ? (
-                                <FragmentWeb key={activeFragment.id} data={activeFragment} />
+                                <FragmentWeb
+                                    key={activeFragment.id}
+                                    data={activeFragment}
+                                    onFetchLogs={handleFetchLogs}
+                                    hasDbSnapshot={!!activeFragment.dbSnapshotPath}
+                                    onPickElement={setPickedElement}
+                                />
                             ) : (
                                 <EmptyState
                                     icon={EyeIcon}
@@ -188,6 +252,8 @@ export const ProjectView = ({ projectId }: Props) => {
                                     files={activeFragment.files as { [path: string]: string }}
                                     activeVersionId={activeFragment.id}
                                     versions={versions}
+                                    fragmentId={activeFragment.id}
+                                    onSaveFile={handleSaveFile}
                                 />
                             ) : (
                                 <EmptyState
