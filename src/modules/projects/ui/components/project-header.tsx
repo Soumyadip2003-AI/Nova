@@ -18,9 +18,11 @@ import {
     CopyPlusIcon,
     CheckIcon,
     XIcon,
+    SettingsIcon,
 } from "lucide-react";
 import { useTRPC } from "@/trpc/client";
 import { ModelSelector } from "@/components/model-selector";
+import { ProjectSettingsDialog } from "./project-settings-dialog";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -50,8 +52,10 @@ export const ProjectHeader = ({ projectId }: Props) => {
     );
     const { setTheme, theme } = useTheme();
     const [isRenaming, setIsRenaming] = useState(false);
+    const [settingsOpen, setSettingsOpen] = useState(false);
     const [draftName, setDraftName] = useState(project.name);
     const renameInputRef = useRef<HTMLInputElement>(null);
+    const canEdit = project.role === "OWNER" || project.role === "EDITOR";
 
     useEffect(() => {
         if (isRenaming) {
@@ -194,35 +198,54 @@ export const ProjectHeader = ({ projectId }: Props) => {
 
                     <DropdownMenuSeparator />
 
-                    <DropdownMenuItem
-                        className="cursor-pointer gap-3 rounded-xl py-2"
-                        onSelect={() => {
-                            setDraftName(project.name);
-                            setIsRenaming(true);
-                        }}
-                    >
-                        <span className={iconTile}>
-                            <PencilIcon className="size-4" aria-hidden />
-                        </span>
-                        <span className="flex flex-col">
-                            <span className="font-medium">Rename</span>
-                            <span className="text-xs text-muted-foreground">Change project title</span>
-                        </span>
-                    </DropdownMenuItem>
+                    {canEdit && (
+                        <>
+                            <DropdownMenuItem
+                                className="cursor-pointer gap-3 rounded-xl py-2"
+                                onSelect={() => {
+                                    setDraftName(project.name);
+                                    setIsRenaming(true);
+                                }}
+                            >
+                                <span className={iconTile}>
+                                    <PencilIcon className="size-4" aria-hidden />
+                                </span>
+                                <span className="flex flex-col">
+                                    <span className="font-medium">Rename</span>
+                                    <span className="text-xs text-muted-foreground">Change project title</span>
+                                </span>
+                            </DropdownMenuItem>
+
+                            <DropdownMenuItem
+                                className="cursor-pointer gap-3 rounded-xl py-2"
+                                disabled={duplicateProject.isPending}
+                                onSelect={() => duplicateProject.mutate({ id: projectId })}
+                            >
+                                <span className={iconTile}>
+                                    <CopyPlusIcon className="size-4" aria-hidden />
+                                </span>
+                                <span className="flex flex-col">
+                                    <span className="font-medium">
+                                        {duplicateProject.isPending ? "Duplicating…" : "Duplicate project"}
+                                    </span>
+                                    <span className="text-xs text-muted-foreground">Fork latest snapshot</span>
+                                </span>
+                            </DropdownMenuItem>
+                        </>
+                    )}
 
                     <DropdownMenuItem
                         className="cursor-pointer gap-3 rounded-xl py-2"
-                        disabled={duplicateProject.isPending}
-                        onSelect={() => duplicateProject.mutate({ id: projectId })}
+                        onSelect={() => setSettingsOpen(true)}
                     >
                         <span className={iconTile}>
-                            <CopyPlusIcon className="size-4" aria-hidden />
+                            <SettingsIcon className="size-4" aria-hidden />
                         </span>
                         <span className="flex flex-col">
-                            <span className="font-medium">
-                                {duplicateProject.isPending ? "Duplicating…" : "Duplicate project"}
+                            <span className="font-medium">Project settings</span>
+                            <span className="text-xs text-muted-foreground">
+                                {project.role === "OWNER" ? "Team & secrets" : "Team members"}
                             </span>
-                            <span className="text-xs text-muted-foreground">Fork latest snapshot</span>
                         </span>
                     </DropdownMenuItem>
 
@@ -275,7 +298,7 @@ export const ProjectHeader = ({ projectId }: Props) => {
                 <ModelSelector
                     value={model}
                     onChange={onModelChange}
-                    disabled={updateModel.isPending}
+                    disabled={updateModel.isPending || !canEdit}
                     className="max-w-[9rem]"
                 />
             </div>
@@ -288,9 +311,17 @@ export const ProjectHeader = ({ projectId }: Props) => {
                     id="project-model"
                     value={model}
                     onChange={onModelChange}
-                    disabled={updateModel.isPending}
+                    disabled={updateModel.isPending || !canEdit}
                 />
             </div>
+
+            <ProjectSettingsDialog
+                projectId={project.id}
+                projectName={project.name}
+                role={project.role}
+                open={settingsOpen}
+                onOpenChange={setSettingsOpen}
+            />
         </div>
     );
 };

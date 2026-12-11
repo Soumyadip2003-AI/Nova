@@ -77,6 +77,9 @@ export const ProjectView = ({ projectId }: Props) => {
         }),
         staleTime: 5 * 60 * 1000,
     });
+    const role = project.role;
+    const isOwner = role === "OWNER";
+    const isViewer = role === "VIEWER";
 
     const updateFileMutation = useMutation(
         trpc.sandbox.updateFile.mutationOptions({
@@ -150,16 +153,18 @@ export const ProjectView = ({ projectId }: Props) => {
                 </Suspense>
 
                 <div className="flex shrink-0 items-center gap-2">
-                    <PublishDialog
-                        projectId={project.id}
-                        projectName={project.name}
-                        fragmentId={activeFragment?.id ?? null}
-                        initialIsPublic={project.isPublic}
-                        initialShareSlug={project.shareSlug}
-                        onPushGithub={(input) => pushGithubMutation.mutateAsync(input)}
-                        onDeployVercel={(input) => deployVercelMutation.mutateAsync(input)}
-                        onToggleShare={(input) => toggleShareMutation.mutateAsync(input)}
-                    />
+                    {isOwner && (
+                        <PublishDialog
+                            projectId={project.id}
+                            projectName={project.name}
+                            fragmentId={activeFragment?.id ?? null}
+                            initialIsPublic={project.isPublic}
+                            initialShareSlug={project.shareSlug}
+                            onPushGithub={(input) => pushGithubMutation.mutateAsync(input)}
+                            onDeployVercel={(input) => deployVercelMutation.mutateAsync(input)}
+                            onToggleShare={(input) => toggleShareMutation.mutateAsync(input)}
+                        />
+                    )}
                     <UserControl />
                 </div>
             </header>
@@ -186,6 +191,7 @@ export const ProjectView = ({ projectId }: Props) => {
                                 setActiveFragment={setActiveFragment}
                                 pickedElement={pickedElement}
                                 onClearPickedElement={() => setPickedElement(null)}
+                                readOnly={isViewer}
                             />
                         </Suspense>
                     </section>
@@ -229,9 +235,9 @@ export const ProjectView = ({ projectId }: Props) => {
                                 <FragmentWeb
                                     key={activeFragment.id}
                                     data={activeFragment}
-                                    onFetchLogs={handleFetchLogs}
+                                    onFetchLogs={isViewer ? undefined : handleFetchLogs}
                                     hasDbSnapshot={!!activeFragment.dbSnapshotPath}
-                                    onPickElement={setPickedElement}
+                                    onPickElement={isViewer ? undefined : setPickedElement}
                                 />
                             ) : (
                                 <EmptyState
@@ -253,7 +259,7 @@ export const ProjectView = ({ projectId }: Props) => {
                                     activeVersionId={activeFragment.id}
                                     versions={versions}
                                     fragmentId={activeFragment.id}
-                                    onSaveFile={handleSaveFile}
+                                    onSaveFile={isViewer ? undefined : handleSaveFile}
                                 />
                             ) : (
                                 <EmptyState
