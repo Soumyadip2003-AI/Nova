@@ -12,6 +12,11 @@ import { restoreSqliteSnapshot, saveSqliteSnapshot } from "@/lib/db-snapshot";
 import { attachmentsSchema } from "@/lib/attachments";
 import { envFileContent, getProjectEnv, projectEnvKeys } from "@/lib/project-env";
 import { isEnvFilePath, stripEnvFiles } from "@/lib/env-filter";
+import {
+  createMultiAgentNetwork,
+  type MultiAgentState,
+  needsFullStackPlan,
+} from "./multi-agent";
 /** A command as one readable line for the thinking log. */
 const shortCommand = (cmd: string) => {
   const line = cmd.trim().split("\n")[0];
@@ -31,13 +36,6 @@ import {
   appendThinkingLog,
   setThinkingModelMetadata
 } from '@/lib/thinking-helpers';
-
-interface AgentState{
-  summary:string;
-  files:{[path:string]:string};
-  /** Set when the agent installed packages, so package.json is saved with the version. */
-  dependenciesChanged?: boolean;
-};
 
 
 
@@ -261,118 +259,123 @@ export const codeAgentFunction = inngest.createFunction(
 
 
 
-    const codeAgent = createAgent<AgentState>({
-      name: "code-agent",
-      system: buildSystemPrompt({ designPreset }),
-      description: "An expert coding agent",
-      model: buildAgentModel(selectedModel, event.data.effort),
-      tools:[
-        createTool({
-          name: "terminal",
-          description: "use the terminal to run commands",
-          parameters: z.object({
-            command: z.string(),
-          }),
-          handler: async ({command},{step, network})=>{
-            // Installing packages changes package.json, which the saved version must then include.
-            const installs = /\b(npm (i|install|add)|pnpm add|yarn add)\b/.test(command);
-            if (network && installs) {
-              network.state.data.dependenciesChanged = true;
-            }
-            return await step?.run("terminal", async()=> {
-              const buffers ={stdout: "", stderr: ""};
-              try{
-                const sandbox= await getSandbox(sandboxId);
-                const result= await sandbox.commands.run(command ,{
-                 // E2B's default is 60s; installing a database driver can take longer.
-                 timeoutMs: 180_000,
-                 onStdout: (data: string) =>{
-                  buffers.stdout+= data;
-                 },
-                 onStderr: (data: string)=>{
-                  buffers.stderr+=data;
-                 }
-                });
+    const baseSystemPrompt = buildSystemPrompt({ designPreset });
+    const agentModel = buildAgentModel(selectedModel, event.data.effort);
 
-                await appendThinkingLog(thinkingMessage.id, `Ran ${shortCommand(command)}`);
-                // Installing packages can take the dev server down; bring it back
-                // so the agent's next check talks to a running app.
-                if (installs && (await ensureDevServer(sandbox, 45_000)) === "restarted") {
-                  await appendThinkingLog(thinkingMessage.id, "Restarted the app after installing packages");
-                }
-                return result.stdout;
-
-              }catch(e){
-                const why = (buffers.stderr || String(e)).trim().split("\n")[0].slice(0, 160);
-                await appendThinkingLog(thinkingMessage.id, `Ran ${shortCommand(command)}: failed (${why})`);
-                console.error(
-                  `Command failed: ${e} \nstdout: ${buffers.stdout}\nstderror: ${buffers.stderr}`,
-
-                );
-                return `Command failed: ${e} \nstdout: ${buffers.stdout}\nstderror: ${buffers.stderr}`;
-
-
-              }
+    const terminalTool = createTool({
+      name: "terminal",
+      description: "use the terminal to run commands",
+      parameters: z.object({
+        command: z.string(),
+      }),
+      handler: async ({command},{step, network}: Tool.Options<MultiAgentState>)=>{
+        // Installing packages changes package.json, which the saved version must then include.
+        const installs = /\b(npm (i|install|add)|pnpm add|yarn add)\b/.test(command);
+        if (network && installs) {
+          network.state.data.dependenciesChanged = true;
+        }
+        return await step?.run("terminal", async()=> {
+          const buffers ={stdout: "", stderr: ""};
+          try{
+            const sandbox= await getSandbox(sandboxId);
+            const result= await sandbox.commands.run(command ,{
+             // E2B's default is 60s; installing a database driver can take longer.
+             timeoutMs: 180_000,
+             onStdout: (data: string) =>{
+              buffers.stdout+= data;
+             },
+             onStderr: (data: string)=>{
+              buffers.stderr+=data;
+             }
             });
-          },
-        }),
-        createTool({
-          name:"createOrUpdateFiles",
-          description:"Create or Update files in the sandbox",
-          parameters: z.object({
-            files:z.array(
-              z.object({
-                path:z.string(),
-                content:z.string(),
-              }),
-            ),
-          }),
-          handler: async(
-            {files} ,
-            {step, network}:Tool.Options<AgentState>
-          )=>{
-            const newFiles = await step?.run ("createOrUpdateFiles", async() => {
-              const updatedFiles = network.state.data.files ||{};
-              const sandbox= await getSandbox(sandboxId);
-              for(const file of files){
-                await sandbox.files.write(file.path, file.content);
-                updatedFiles[file.path]= file.content;
-              }
-              await appendThinkingLog(thinkingMessage.id, `Wrote ${files.map((f) => f.path).join(", ")}`);
-              return updatedFiles;
-            });
-            // Always update state with the new files object (with fallback for safety)
-            if (newFiles) {
-              network.state.data.files = newFiles;
+
+            await appendThinkingLog(thinkingMessage.id, `Ran ${shortCommand(command)}`);
+            // Installing packages can take the dev server down; bring it back
+            // so the agent's next check talks to a running app.
+            if (installs && (await ensureDevServer(sandbox, 45_000)) === "restarted") {
+              await appendThinkingLog(thinkingMessage.id, "Restarted the app after installing packages");
             }
+            return result.stdout;
+
+          }catch(e){
+            const why = (buffers.stderr || String(e)).trim().split("\n")[0].slice(0, 160);
+            await appendThinkingLog(thinkingMessage.id, `Ran ${shortCommand(command)}: failed (${why})`);
+            console.error(
+              `Command failed: ${e} \nstdout: ${buffers.stdout}\nstderror: ${buffers.stderr}`,
+
+            );
+            return `Command failed: ${e} \nstdout: ${buffers.stdout}\nstderror: ${buffers.stderr}`;
+
+
           }
-        }),
-        createTool({
-          name:"readFiles",
-          description: "Read files from the sandbox",
-          parameters:z.object({
-            files:z.array(z.string()),
+        });
+      },
+    });
+
+    const createOrUpdateFilesTool = createTool({
+      name:"createOrUpdateFiles",
+      description:"Create or Update files in the sandbox",
+      parameters: z.object({
+        files:z.array(
+          z.object({
+            path:z.string(),
+            content:z.string(),
           }),
-          handler: async({files},{step})=> {
-            return await step?.run("readFiles", async() => {
-              try{
-                const sandbox= await getSandbox(sandboxId);
-                const contents =[];
-                for(const file of files){
-                  const content=await sandbox .files.read(file);
-                  contents.push({path: file, content});
-                }
-                await appendThinkingLog(thinkingMessage.id, `Read ${files.join(", ")}`);
-                
-                
-                return JSON.stringify(contents);
-              }catch(e){
-                return "Error:" + e;
-              }
-            });
-          },
-        })
-      ],
+        ),
+      }),
+      handler: async(
+        {files} ,
+        {step, network}:Tool.Options<MultiAgentState>
+      )=>{
+        const newFiles = await step?.run ("createOrUpdateFiles", async() => {
+          const updatedFiles = network.state.data.files ||{};
+          const sandbox= await getSandbox(sandboxId);
+          for(const file of files){
+            await sandbox.files.write(file.path, file.content);
+            updatedFiles[file.path]= file.content;
+          }
+          await appendThinkingLog(thinkingMessage.id, `Wrote ${files.map((f) => f.path).join(", ")}`);
+          return updatedFiles;
+        });
+        // Always update state with the new files object (with fallback for safety)
+        if (newFiles) {
+          network.state.data.files = newFiles;
+        }
+      }
+    });
+
+    const readFilesTool = createTool({
+      name:"readFiles",
+      description: "Read files from the sandbox",
+      parameters:z.object({
+        files:z.array(z.string()),
+      }),
+      handler: async({files},{step})=> {
+        return await step?.run("readFiles", async() => {
+          try{
+            const sandbox= await getSandbox(sandboxId);
+            const contents =[];
+            for(const file of files){
+              const content=await sandbox .files.read(file);
+              contents.push({path: file, content});
+            }
+            await appendThinkingLog(thinkingMessage.id, `Read ${files.join(", ")}`);
+            
+            
+            return JSON.stringify(contents);
+          }catch(e){
+            return "Error:" + e;
+          }
+        });
+      },
+    });
+
+    const codeAgent = createAgent<MultiAgentState>({
+      name: "code-agent",
+      system: baseSystemPrompt,
+      description: "An expert coding agent",
+      model: agentModel,
+      tools: [terminalTool, createOrUpdateFilesTool, readFilesTool],
       lifecycle:{
         onResponse: async ({result, network}) => {
           const lastAssistantMessageText = lastAssistantTextMessageContent(result);
@@ -392,25 +395,6 @@ export const codeAgentFunction = inngest.createFunction(
           return result;
         },
       }
-    });
-
-    const network= createNetwork<AgentState>({
-      name: "coding-agent-network",
-      agents: [codeAgent],
-      maxIter: 30, // Increased from 15 to allow more complex generations
-      defaultState: createState<AgentState>({
-        summary: "",
-        files: {},
-      }),
-      router: async ({network}) =>{
-        const summary = network.state.data.summary;
-        if (summary){
-          return;
-        }
-
-        return codeAgent;
-      },
-
     });
 
     try {
@@ -453,6 +437,46 @@ export const codeAgentFunction = inngest.createFunction(
         agentInput = `${agentInput}\n\nEnvironment variables available via process.env: ${envKeys.join(", ")}. Their values are secret: never print, log, or hardcode them.`;
       }
 
+      // Load earlier project files before deciding fast-path vs full-stack multi-agent plan,
+      // and reuse the list in the self-healing verification loop below.
+      const earlierFiles = await step.run("earlier-files", async () => {
+        const last = await prisma.fragment.findFirst({
+          where: { message: { projectId: event.data.projectId } },
+          orderBy: { createdAt: "desc" },
+          select: { files: true },
+        });
+        return Object.keys((last?.files as Record<string, string> | undefined) ?? {}).filter(
+          (filePath) => !isEnvFilePath(filePath),
+        );
+      });
+
+      const fastPath = !needsFullStackPlan(event.data.value, earlierFiles);
+      const { network } = createMultiAgentNetwork({
+        model: agentModel,
+        baseSystemPrompt,
+        tools: {
+          terminal: terminalTool,
+          createOrUpdateFiles: createOrUpdateFilesTool,
+          readFiles: readFilesTool,
+        },
+        fastPath,
+        onThought: async (line) => {
+          await step.run("think", () => appendThinkingLog(thinkingMessage.id, line)).catch(() => {});
+        },
+        onPhaseChange: async (role) => {
+          await step.run(`phase-${role}`, async () => {
+            await completeCurrentThinkingStep(thinkingMessage.id);
+            if (role === "architect") {
+              await addThinkingStep(thinkingMessage.id, "Planning architecture");
+            } else if (role === "backend") {
+              await addThinkingStep(thinkingMessage.id, "Building backend & API");
+            } else {
+              await addThinkingStep(thinkingMessage.id, "Building interface");
+            }
+          });
+        },
+      });
+
       // Add thinking step before agent starts - different messaging for reasoning models
       await step.run("start-generation", async () => {
         const { getModelInfo, supportsEffort, EFFORT_LABELS, DEFAULT_EFFORT } = await import("@/lib/models");
@@ -470,6 +494,11 @@ export const codeAgentFunction = inngest.createFunction(
       console.log("Starting agent network run with input:", event.data.value.substring(0, 100));
       const result = await network.run(agentInput);
 
+      // Complete the active generation phase step before verification / repair steps start.
+      await step.run("complete-generation", async () => {
+        await completeCurrentThinkingStep(thinkingMessage.id);
+      });
+
       // Self-healing: check the code like a developer would (TypeScript, every
       // static page route, API routes, and headless Chromium) and hand problems
       // back to a clean repair state, up to MAX_REPAIRS times, before the user
@@ -480,11 +509,11 @@ export const codeAgentFunction = inngest.createFunction(
       let unfixed: string[] = [];
       let prevSignature = "";
       let noEditsLastTry = false;
-      const repairNetwork = createNetwork<AgentState>({
+      const repairNetwork = createNetwork<MultiAgentState>({
         name: "coding-agent-repair-network",
         agents: [codeAgent],
         maxIter: 12,
-        defaultState: createState<AgentState>({
+        defaultState: createState<MultiAgentState>({
           summary: "",
           files: {},
         }),
@@ -497,16 +526,6 @@ export const codeAgentFunction = inngest.createFunction(
       // Files Nova wrote in earlier versions of this project are its own code
       // too: a broken file carried over from the last version must be checked
       // and fixed, not filtered out because this run did not touch it.
-      const earlierFiles = await step.run("earlier-files", async () => {
-        const last = await prisma.fragment.findFirst({
-          where: { message: { projectId: event.data.projectId } },
-          orderBy: { createdAt: "desc" },
-          select: { files: true },
-        });
-        return Object.keys((last?.files as Record<string, string> | undefined) ?? {}).filter(
-          (filePath) => !isEnvFilePath(filePath),
-        );
-      });
       for (let attempt = 1; attempt <= MAX_REPAIRS + 1; attempt++) {
         const changed = [...new Set([...Object.keys(result.state.data.files || {}), ...earlierFiles])];
         if (!changed.length) break;
@@ -551,7 +570,7 @@ export const codeAgentFunction = inngest.createFunction(
         // the accumulated files map and dependency flag.
         const filesSnapshotBefore = JSON.stringify(result.state.data.files || {});
         const depsBefore = !!result.state.data.dependenciesChanged;
-        const freshRepairState = createState<AgentState>({
+        const freshRepairState = createState<MultiAgentState>({
           summary: "",
           files: { ...(result.state.data.files || {}) },
           dependenciesChanged: depsBefore,
@@ -578,12 +597,6 @@ export const codeAgentFunction = inngest.createFunction(
         }
         await step.run(`repaired-${attempt}`, () => completeCurrentThinkingStep(thinkingMessage.id));
       }
-
-      // Complete the thinking/reasoning step and add reasoning details for o1 models
-      await step.run("complete-generation", async () => {
-        await completeCurrentThinkingStep(thinkingMessage.id);
-
-      });
 
       // Log the result for debugging
       console.log("Agent result (full state):", JSON.stringify({
