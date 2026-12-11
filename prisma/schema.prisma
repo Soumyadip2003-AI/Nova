@@ -26,6 +26,9 @@ model Project {
   vercelProductionUrl String?
   vercelCustomDomain  String?
   vercelTokenEnc      String?
+  backendMode         BackendMode     @default(SQLITE)
+  managedDbRef        String?
+  authEnabled         Boolean         @default(false)
   messages            Message[]
   members             ProjectMember[]
   invites             ProjectInvite[]
@@ -90,6 +93,12 @@ enum UserPlan {
 enum ProjectRole {
   EDITOR
   VIEWER
+}
+
+enum BackendMode {
+  SQLITE
+  NEON_POSTGRES
+  SUPABASE
 }
 
 model ProjectMember {
