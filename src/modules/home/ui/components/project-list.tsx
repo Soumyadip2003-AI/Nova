@@ -4,7 +4,7 @@ import { useTRPC } from "@/trpc/client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { formatDistanceToNow } from "date-fns";
-import { Loader2Icon, ClockIcon, TrashIcon, SearchIcon, XIcon } from "lucide-react";
+import { Loader2Icon, ClockIcon, TrashIcon, SearchIcon, XIcon, ChevronDownIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { cn } from "@/lib/utils";
 import {
@@ -126,16 +126,22 @@ export const ProjectList = () => {
                         </button>
                     )}
                 </div>
-                <select
-                    aria-label="Sort projects"
-                    value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as "updated" | "newest" | "name")}
-                    className="h-10 rounded-full border border-border bg-card px-4 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:w-48"
-                >
-                    <option value="updated">Recently updated</option>
-                    <option value="newest">Newest created</option>
-                    <option value="name">Name A–Z</option>
-                </select>
+                <div className="relative sm:w-48">
+                    <select
+                        aria-label="Sort projects"
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value as "updated" | "newest" | "name")}
+                        className="h-10 w-full appearance-none rounded-full border border-border bg-card pr-9 pl-4 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                        <option value="updated">Recently updated</option>
+                        <option value="newest">Newest created</option>
+                        <option value="name">Name A–Z</option>
+                    </select>
+                    <ChevronDownIcon
+                        className="pointer-events-none absolute top-1/2 right-3.5 size-4 -translate-y-1/2 text-muted-foreground"
+                        aria-hidden="true"
+                    />
+                </div>
             </div>
 
             {visibleProjects.length === 0 ? (
@@ -174,7 +180,7 @@ export const ProjectList = () => {
                             <Link
                                 href={`/projects/${project.id}`}
                                 className={cn(
-                                    "line-clamp-2 min-w-0 flex-1 rounded-xl font-bold leading-snug tracking-[-0.01em] text-foreground",
+                                    "line-clamp-2 min-w-0 flex-1 font-bold leading-snug tracking-[-0.01em] text-foreground",
                                     "after:absolute after:inset-0 after:rounded-2xl after:content-['']",
                                     "focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring",
                                 )}

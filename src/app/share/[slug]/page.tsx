@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { isEnvFilePath } from "@/lib/env-filter";
+import { isPreviewAlive } from "@/lib/preview";
 import { ShareView } from "./share-view";
 
 export const dynamic = "force-dynamic";
@@ -32,12 +33,12 @@ export async function generateMetadata({ params }: SharePageProps): Promise<Meta
 
     if (!project) {
         return {
-            title: "Project not found — Nova",
+            title: "Project not found",
         };
     }
 
     return {
-        title: `${project.name} — Nova`,
+        title: project.name,
         description: `Read-only preview and code for ${project.name}, built with Nova.`,
     };
 }
@@ -62,11 +63,15 @@ export default async function SharePage({ params }: SharePageProps) {
     }
 
     const latestFragment = project.messages[0]?.fragment ?? null;
+    const previewAlive = latestFragment?.sandboxUrl
+        ? await isPreviewAlive(latestFragment.sandboxUrl)
+        : false;
 
     // Pass only public, read-only fields — never chat messages or owner identifiers.
     return (
         <ShareView
             projectName={project.name}
+            previewAlive={previewAlive}
             fragment={
                 latestFragment
                     ? {
