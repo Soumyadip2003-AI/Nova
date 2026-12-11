@@ -17,11 +17,14 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useRouter } from "next/navigation";
 import { EffortSelector, ModelSelector, useEffort } from "@/components/model-selector";
 import { AttachButton, AttachmentTray, useAttachments } from "@/components/attachments";
+import { PickedElementChip, formatPromptWithTarget, type PickedElement } from "./element-picker";
 
 interface Props {
     projectId: string;
     isThinking?: boolean;
     onCancelThinking?: () => void;
+    pickedElement?: PickedElement | null;
+    onClearPickedElement?: () => void;
 }
 
 const formSchema = z.object({
@@ -30,7 +33,13 @@ const formSchema = z.object({
         .max(10000, { message: "Value is too long" }),
 });
 
-export const MessageForm = ({ projectId, isThinking = false, onCancelThinking }: Props) => {
+export const MessageForm = ({
+    projectId,
+    isThinking = false,
+    onCancelThinking,
+    pickedElement,
+    onClearPickedElement,
+}: Props) => {
     const trpc = useTRPC();
     const router = useRouter();
     const queryClient = useQueryClient();
@@ -101,10 +110,12 @@ export const MessageForm = ({ projectId, isThinking = false, onCancelThinking }:
             toast.info("Your files are still uploading. Send again in a moment.");
             return;
         }
+        const value = formatPromptWithTarget(values.value, pickedElement ?? null);
         form.reset({ value: "" });
+        onClearPickedElement?.();
         createMessage.mutate(
             {
-                value: values.value,
+                value,
                 projectId,
                 effort,
                 attachments: references.attachments.length ? references.attachments : undefined,
@@ -189,6 +200,12 @@ export const MessageForm = ({ projectId, isThinking = false, onCancelThinking }:
                     Ask for a change
                 </label>
                 <AttachmentTray state={references} />
+                {pickedElement && (
+                    <PickedElementChip
+                        element={pickedElement}
+                        onClear={() => onClearPickedElement?.()}
+                    />
+                )}
                 <div className="px-3.5 pt-3 pb-1.5">
                     <FormField
                         control={form.control}
