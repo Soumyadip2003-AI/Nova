@@ -3,6 +3,7 @@ import { DESIGN_PRESET_IDS } from "@/lib/design-presets";
 import { attachmentProblem, attachmentsSchema } from "@/lib/attachments";
 import { inngest } from "@/inngest/client";
 import { prisma } from "@/lib/db";
+import { deleteNeonDatabase } from "@/lib/managed-backend";
 import { requireFragmentAccess, requireProjectAccess } from "@/lib/project-access";
 import { protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod"
@@ -149,7 +150,7 @@ export const projectsRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input ,ctx}) => {
-            await requireProjectAccess(input.id, ctx.auth.userId, "OWNER");
+            const { project: existing } = await requireProjectAccess(input.id, ctx.auth.userId, "OWNER");
 
             const { projectUploadPathnames, deleteUploads } = await import("@/lib/project-files");
             const uploads = await projectUploadPathnames(input.id);
@@ -159,6 +160,12 @@ export const projectsRouter = createTRPCRouter({
                     id: input.id,
                 },
             });
+
+            if (existing.backendMode === "NEON_POSTGRES" && existing.managedDbRef) {
+                await deleteNeonDatabase(existing.managedDbRef).catch((error) =>
+                    console.error("Could not delete Neon database:", error),
+                );
+            }
 
             // The project's uploaded references go with it (Privacy Policy, section 4).
             await deleteUploads(uploads).catch((error) => console.error("Could not delete project uploads:", error));
@@ -269,13 +276,16 @@ export const projectsRouter = createTRPCRouter({
             const base = existing.name.replace(/\s*\(copy\)$/, "").trim();
             const copyName = `${base.slice(0, 72)} (copy)`;
 
-            // Duplicated projects start fresh without copying linked GitHub/Vercel integrations or encrypted tokens.
+            // Duplicated projects start fresh without copying linked GitHub/Vercel integrations, managed databases, or encrypted tokens.
             const createdCopy = await prisma.project.create({
                 data: {
                     userId: ctx.auth.userId,
                     name: copyName,
                     model: existing.model,
                     designPreset: existing.designPreset,
+                    backendMode: "SQLITE",
+                    managedDbRef: null,
+                    authEnabled: false,
                     ...(latestFragment
                         ? {
                               messages: {

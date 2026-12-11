@@ -1,6 +1,6 @@
 "use client";
 
-import { KeyRoundIcon, UsersIcon } from "lucide-react";
+import { DatabaseIcon, KeyRoundIcon, UsersIcon } from "lucide-react";
 import type { ProjectAccessRole } from "@/lib/project-access";
 import {
     Dialog,
@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ProjectTeamPanel } from "./project-team-panel";
+import { ProjectBackendPanel } from "./project-backend-panel";
 import { ProjectSecretsPanel } from "./project-secrets-panel";
 
 export interface ProjectSettingsDialogProps {
@@ -22,7 +23,7 @@ export interface ProjectSettingsDialogProps {
 }
 
 const tabTriggerClass =
-    "h-8 flex-1 gap-2 rounded-full border-0 px-4 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_3px_rgba(11,27,51,.14)]";
+    "h-8 flex-1 gap-1.5 rounded-full border-0 px-2.5 text-xs font-medium text-muted-foreground shadow-none sm:gap-2 sm:px-4 data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-[0_1px_3px_rgba(11,27,51,.14)]";
 
 export function ProjectSettingsDialog({
     projectId,
@@ -47,10 +48,14 @@ export function ProjectSettingsDialog({
 
                 {isOwner ? (
                     <Tabs defaultValue="team" className="mt-2 space-y-4">
-                        <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-full bg-muted p-1">
+                        <TabsList className="grid h-auto w-full grid-cols-3 gap-1 rounded-full bg-muted p-1">
                             <TabsTrigger value="team" className={tabTriggerClass}>
                                 <UsersIcon className="size-3.5" aria-hidden />
                                 Team
+                            </TabsTrigger>
+                            <TabsTrigger value="backend" className={tabTriggerClass}>
+                                <DatabaseIcon className="size-3.5" aria-hidden />
+                                Backend
                             </TabsTrigger>
                             <TabsTrigger value="secrets" className={tabTriggerClass}>
                                 <KeyRoundIcon className="size-3.5" aria-hidden />
@@ -60,6 +65,10 @@ export function ProjectSettingsDialog({
 
                         <TabsContent value="team" className="m-0">
                             <ProjectTeamPanel projectId={projectId} role={role} />
+                        </TabsContent>
+
+                        <TabsContent value="backend" className="m-0">
+                            <ProjectBackendPanel projectId={projectId} />
                         </TabsContent>
 
                         <TabsContent value="secrets" className="m-0">

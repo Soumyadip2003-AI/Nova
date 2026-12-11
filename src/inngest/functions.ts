@@ -24,6 +24,7 @@ const shortCommand = (cmd: string) => {
 };
 
 import { buildSystemPrompt, RESPONSE_PROMPT, FRAGMENT_TITLE_PROMPT } from '@/prompt';
+import { getBackendBlueprint } from '@/lib/backend-blueprints';
 import { isDesignPresetId } from '@/lib/design-presets';
 import { prisma } from '@/lib/db';
 import {
@@ -161,15 +162,22 @@ export const codeAgentFunction = inngest.createFunction(
       }
     });
 
-    // Get project name and design preset for later use
+    // Get project name, design preset, and managed backend config for later use
     const projectMeta = await step.run("get-project-name", async () => {
       const project = await prisma.project.findUnique({
         where: { id: event.data.projectId },
-        select: { name: true, designPreset: true },
+        select: {
+          name: true,
+          designPreset: true,
+          backendMode: true,
+          authEnabled: true,
+        },
       });
       return {
         name: project?.name || "Fragment",
         designPreset: project?.designPreset ?? null,
+        backendMode: project?.backendMode ?? ("SQLITE" as const),
+        authEnabled: project?.authEnabled ?? false,
       };
     });
     const projectName = projectMeta.name;
@@ -178,6 +186,10 @@ export const codeAgentFunction = inngest.createFunction(
       : isDesignPresetId(projectMeta.designPreset)
       ? projectMeta.designPreset
       : null;
+    const backendBlueprint = getBackendBlueprint(
+      projectMeta.backendMode ?? "SQLITE",
+      Boolean(projectMeta.authEnabled),
+    );
 
     // Failures here are retried by Inngest; cleanup and the refund happen once,
     // in onFailure, instead of on every attempt.
@@ -225,7 +237,7 @@ export const codeAgentFunction = inngest.createFunction(
             if (isEnvFilePath(path)) continue;
             await sandbox.files.write(path, content);
           }
-          if (existingProject?.fragment?.dbSnapshotPath) {
+          if (existingProject?.fragment?.dbSnapshotPath && projectMeta.backendMode === "SQLITE") {
             await restoreSqliteSnapshot(sandbox, existingProject.fragment.dbSnapshotPath).catch(() => false);
           }
         }
@@ -259,7 +271,7 @@ export const codeAgentFunction = inngest.createFunction(
 
 
 
-    const baseSystemPrompt = buildSystemPrompt({ designPreset });
+    const baseSystemPrompt = buildSystemPrompt({ designPreset, backendBlueprint });
     const agentModel = buildAgentModel(selectedModel, event.data.effort);
 
     const terminalTool = createTool({
@@ -785,7 +797,7 @@ export const codeAgentFunction = inngest.createFunction(
       });
 
       // Best-effort snapshot of the app's SQLite database for persistence across restarts/versions.
-      if (savedMessage?.fragment?.id) {
+      if (savedMessage?.fragment?.id && projectMeta.backendMode === "SQLITE") {
         const savedFragmentId = savedMessage.fragment.id;
         await step.run("save-db-snapshot", async () => {
           try {

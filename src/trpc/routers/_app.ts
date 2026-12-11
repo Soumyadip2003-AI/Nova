@@ -1,4 +1,5 @@
 import {  createTRPCRouter } from '../init';
+import { backendRouter } from '@/modules/projects/server/backend-router';
 import { envRouter } from '@/modules/projects/server/env-router';
 import { messagesRouter } from '@/modules/messages/server/procedures';
 import { modelsRouter } from '@/modules/models/server/procedures';
@@ -8,6 +9,7 @@ import { sandboxRouter } from '@/modules/projects/server/sandbox-router';
 import { teamRouter } from '@/modules/projects/server/team-router';
 import { usageRouter } from '@/modules/usage/server/procedures';
 export const appRouter = createTRPCRouter({
+  backend: backendRouter,
   env: envRouter,
   messages:messagesRouter,
   models: modelsRouter,
