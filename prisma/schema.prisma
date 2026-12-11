@@ -8,19 +8,28 @@ datasource db {
 }
 
 model Project {
-  id           String          @id @default(uuid())
-  name         String
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
-  userId       String
-  model        String          @default("gpt-4o-mini")
-  designPreset String?
-  isPublic     Boolean         @default(false)
-  shareSlug    String?         @unique
-  messages     Message[]
-  members      ProjectMember[]
-  invites      ProjectInvite[]
-  envVars      ProjectEnvVar[]
+  id                  String          @id @default(uuid())
+  name                String
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+  userId              String
+  model               String          @default("gpt-4o-mini")
+  designPreset        String?
+  isPublic            Boolean         @default(false)
+  shareSlug           String?         @unique
+  githubRepoFullName  String?
+  githubBranch        String?
+  githubLastCommitSha String?
+  githubTokenEnc      String?
+  vercelProjectId     String?
+  vercelProjectName   String?
+  vercelProductionUrl String?
+  vercelCustomDomain  String?
+  vercelTokenEnc      String?
+  messages            Message[]
+  members             ProjectMember[]
+  invites             ProjectInvite[]
+  envVars             ProjectEnvVar[]
 }
 
 model Message {
