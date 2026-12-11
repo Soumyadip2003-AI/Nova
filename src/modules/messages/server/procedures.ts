@@ -78,9 +78,10 @@ export const messagesRouter = createTRPCRouter({
             // using Pro models through an old project.
             const { getUsageStatus } = await import("@/lib/usage");
             const { isModelAvailable, getDefaultModel } = await import("@/lib/models");
+            const { isProviderConfigured } = await import("@/lib/providers");
             const isPro = (await getUsageStatus()).plan === "PRO";
             const savedModel = existingproject.model || "gpt-4o-mini";
-            const projectModel = isModelAvailable(savedModel, isPro) ? savedModel : getDefaultModel(isPro);
+            const projectModel = isModelAvailable(savedModel, isPro) && isProviderConfigured(savedModel) ? savedModel : getDefaultModel(isPro);
 
             // Sending a message is activity on the project: keep "Updated ..."
             // and the project list order current.

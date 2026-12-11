@@ -64,6 +64,7 @@ export const projectsRouter = createTRPCRouter({
             // Check if user has credits (but don't consume yet - will consume after successful generation)
             const { getUsageStatus } = await import("@/lib/usage");
             const { isModelAvailable, getDefaultModel } = await import("@/lib/models");
+            const { isProviderConfigured } = await import("@/lib/providers");
             const usageStatus = await getUsageStatus();
 
             // Out of credits, or this user already has the most builds running at once.
@@ -77,7 +78,7 @@ export const projectsRouter = createTRPCRouter({
             const attachmentIssue = attachmentProblem(attachments, ctx.auth.userId, isPro ? "PRO" : "FREE");
             if (attachmentIssue) throw new TRPCError({ code: "BAD_REQUEST", message: attachmentIssue });
             let selectedModel = input.model;
-            if (!selectedModel || !isModelAvailable(selectedModel, isPro)) {
+            if (!selectedModel || !(isModelAvailable(selectedModel, isPro) && isProviderConfigured(selectedModel))) {
                 selectedModel = getDefaultModel(isPro);
             }
 
@@ -211,6 +212,7 @@ export const projectsRouter = createTRPCRouter({
         )
         .mutation(async ({ input, ctx }) => {
             const { isModelAvailable } = await import("@/lib/models");
+            const { isProviderConfigured } = await import("@/lib/providers");
             const { getUsageStatus } = await import("@/lib/usage");
 
             // Verify project ownership
@@ -232,10 +234,12 @@ export const projectsRouter = createTRPCRouter({
             const usageStatus = await getUsageStatus();
             const isPro = usageStatus.plan === "PRO";
 
-            if (!isModelAvailable(input.model, isPro)) {
+            if (!(isModelAvailable(input.model, isPro) && isProviderConfigured(input.model))) {
                 throw new TRPCError({
-                    code: "FORBIDDEN",
-                    message: "This model requires a Pro subscription",
+                    code: isModelAvailable(input.model, isPro) ? "BAD_REQUEST" : "FORBIDDEN",
+                    message: isModelAvailable(input.model, isPro)
+                        ? "This model provider is not configured on the server"
+                        : "This model requires a Pro subscription",
                 });
             }
 

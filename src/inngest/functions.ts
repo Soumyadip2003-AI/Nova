@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { inngest } from "./client";
 import { NonRetriableError } from "inngest";
-import { SITE } from "@/lib/site";
-import {  openai, createAgent, createTool, createNetwork, createState, type Tool } from "@inngest/agent-kit";
+import { buildAgentModel } from "@/lib/providers";
+import { createAgent, createTool, createNetwork, createState, type Tool } from "@inngest/agent-kit";
 import { Sandbox} from "@e2b/code-interpreter"
 import { verifySandbox, browserCheck, repairPrompt, problemFiles, readSandboxFiles } from "./verify";
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
@@ -133,7 +133,7 @@ export const codeAgentFunction = inngest.createFunction(
     const selectedModel = event.data.model || "gpt-4o-mini";
 
     // Check if this is a reasoning model (o1 family)
-    const { isReasoningModel, agentParameters } = await import("@/lib/models");
+    const { isReasoningModel } = await import("@/lib/models");
     const useReasoningModel = isReasoningModel(selectedModel);
 
     // Create thinking message to track progress
@@ -234,14 +234,7 @@ export const codeAgentFunction = inngest.createFunction(
       name: "code-agent",
       system: PROMPT,
       description: "An expert coding agent",
-      model: openai({
-        model: selectedModel,
-        // Through Nova's pass-through so OpenAI's error text is logged.
-        baseUrl: `${SITE.url}/api/ai/openai/`,
-        // Reasoning-era models (o1, GPT-5 and later) reject a custom temperature.
-        // Per-model parameters: GPT-5/6 need reasoning_effort "none" to use tools.
-        defaultParameters: agentParameters(selectedModel, event.data.effort),
-      }),
+      model: buildAgentModel(selectedModel, event.data.effort),
       tools:[
         createTool({
           name: "terminal",
