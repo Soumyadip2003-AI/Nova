@@ -1,6 +1,8 @@
 import { Sandbox } from "@e2b/code-interpreter";
 import { ensureDevServer, installDependencies, writeProjectAssets } from "@/lib/project-files";
 import { restoreSqliteSnapshot } from "@/lib/db-snapshot";
+import { envFileContent, getProjectEnv } from "@/lib/project-env";
+import { isEnvFilePath } from "@/lib/env-filter";
 
 const TEMPLATE_ID = () => process.env.E2B_TEMPLATE_ID || "c7kxk6kebmrc9xzxb09f";
 
@@ -20,6 +22,7 @@ export async function startPreview(
         ? await Sandbox.create(TEMPLATE_ID(), { timeoutMs: 1_200_000 })
         : await Sandbox.create(TEMPLATE_ID(), { timeoutMs: 15 * 60 * 1000 });
     for (const [path, content] of Object.entries(files)) {
+        if (isEnvFilePath(path)) continue;
         await sandbox.files.write(path, content);
     }
     await installDependencies(sandbox, files);
@@ -27,8 +30,19 @@ export async function startPreview(
     if (dbSnapshotPath) {
         await restoreSqliteSnapshot(sandbox, dbSnapshotPath);
     }
-    // Installing packages can take the dev server down; bring it back.
-    if (files["package.json"]) await ensureDevServer(sandbox, 30_000);
+    let injectedEnv = false;
+    try {
+        const projectEnv = await getProjectEnv(projectId);
+        if (Object.keys(projectEnv).length > 0) {
+            await sandbox.files.write(".env.local", envFileContent(projectEnv));
+            injectedEnv = true;
+        }
+    } catch (error) {
+        console.error("Failed to inject project environment variables into preview sandbox:", error);
+    }
+    // Restart dev server when .env.local was injected (so process.env loads it) or if packages changed.
+    if (injectedEnv) await ensureDevServer(sandbox, 30_000, true);
+    else if (files["package.json"]) await ensureDevServer(sandbox, 30_000);
     return `https://${sandbox.getHost(3000)}`;
 }
 

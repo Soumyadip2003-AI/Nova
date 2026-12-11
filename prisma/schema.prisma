@@ -8,15 +8,18 @@ datasource db {
 }
 
 model Project {
-  id        String    @id @default(uuid())
+  id        String          @id @default(uuid())
   name      String
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
   userId    String
-  model     String    @default("gpt-4o-mini")
-  isPublic  Boolean   @default(false)
-  shareSlug String?   @unique
+  model     String          @default("gpt-4o-mini")
+  isPublic  Boolean         @default(false)
+  shareSlug String?         @unique
   messages  Message[]
+  members   ProjectMember[]
+  invites   ProjectInvite[]
+  envVars   ProjectEnvVar[]
 }
 
 model Message {
@@ -72,4 +75,48 @@ enum MessageType {
 enum UserPlan {
   FREE
   PRO
+}
+
+enum ProjectRole {
+  EDITOR
+  VIEWER
+}
+
+model ProjectMember {
+  id        String      @id @default(uuid())
+  projectId String
+  userId    String
+  role      ProjectRole @default(EDITOR)
+  createdAt DateTime    @default(now())
+  project   Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+model ProjectInvite {
+  id         String      @id @default(uuid())
+  projectId  String
+  email      String
+  role       ProjectRole @default(EDITOR)
+  token      String      @unique
+  invitedBy  String
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  createdAt  DateTime    @default(now())
+  project    Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model ProjectEnvVar {
+  id        String   @id @default(uuid())
+  projectId String
+  key       String
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, key])
 }

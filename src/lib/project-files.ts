@@ -50,16 +50,24 @@ export async function writeProjectAssets(sandbox: Sandbox, projectId: string): P
     return written;
 }
 
-/** Uploaded files referenced by a project's messages, for deleting them with the project. */
+/** Uploaded files and SQLite snapshots referenced by a project, for deleting them with the project. */
 export async function projectUploadPathnames(projectId: string): Promise<string[]> {
-    const messages = await prisma.message.findMany({
-        where: { projectId, attachments: { not: Prisma.DbNull } },
-        select: { attachments: true },
-    });
-    return messages.flatMap((m) => {
+    const [messages, snapshots] = await Promise.all([
+        prisma.message.findMany({
+            where: { projectId, attachments: { not: Prisma.DbNull } },
+            select: { attachments: true },
+        }),
+        prisma.fragment.findMany({
+            where: { message: { projectId }, dbSnapshotPath: { not: null } },
+            select: { dbSnapshotPath: true },
+        }),
+    ]);
+    const uploads = messages.flatMap((m) => {
         const parsed = attachmentsSchema.safeParse(m.attachments);
         return parsed.success ? parsed.data.flatMap((a) => (a.kind === "file" ? [a.pathname] : [])) : [];
     });
+    const dbs = snapshots.map((s) => s.dbSnapshotPath).filter((p): p is string => !!p);
+    return [...new Set([...uploads, ...dbs])];
 }
 
 export async function deleteUploads(pathnames: string[]) {
@@ -91,7 +99,11 @@ export const DEV_SERVER_LOG = "/tmp/next-dev.log";
  * packages), every later check got no answer, repairs could not help, and the
  * preview showed "port is not open". A restarted server logs to DEV_SERVER_LOG.
  */
-export async function ensureDevServer(sandbox: Sandbox, waitMs = 60_000): Promise<"running" | "restarted" | "down"> {
+export async function ensureDevServer(
+    sandbox: Sandbox,
+    waitMs = 60_000,
+    forceRestart = false,
+): Promise<"running" | "restarted" | "down"> {
     // A check must never fail the build: any command error counts as "no answer".
     const answers = async () => {
         try {
@@ -101,11 +113,13 @@ export async function ensureDevServer(sandbox: Sandbox, waitMs = 60_000): Promis
             return false;
         }
     };
-    if (await answers()) return "running";
-    // It may still be starting or compiling: give it a while before restarting.
-    for (let i = 0; i < 3; i++) {
-        await new Promise((r) => setTimeout(r, 4_000));
+    if (!forceRestart) {
         if (await answers()) return "running";
+        // It may still be starting or compiling: give it a while before restarting.
+        for (let i = 0; i < 3; i++) {
+            await new Promise((r) => setTimeout(r, 4_000));
+            if (await answers()) return "running";
+        }
     }
 
     // A server can also hang rather than die (seen after a version's files

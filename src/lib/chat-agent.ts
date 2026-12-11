@@ -1,4 +1,4 @@
-import { supportsTemperature } from "@/lib/models";
+import { getModelInfo, supportsTemperature, type ModelProvider } from "@/lib/models";
 /**
  * Chat Agent for answering questions about projects
  * This is a lightweight agent that responds quickly without using Inngest/sandbox
@@ -6,11 +6,39 @@ import { supportsTemperature } from "@/lib/models";
 
 import OpenAI from "openai";
 import { prisma } from "@/lib/db";
+import { isEnvFilePath } from "@/lib/env-filter";
 
-// Created on first use, not at import: the constructor throws without
-// OPENAI_API_KEY, and importing this module at build time must not need it.
-let client: OpenAI | null = null;
-const openai = () => (client ??= new OpenAI({ apiKey: process.env.OPENAI_API_KEY }));
+// Created on first use, not at import: the constructor throws without an API
+// key, and importing this module at build time must not need it.
+const clients: Partial<Record<ModelProvider, OpenAI>> = {};
+
+function clientForModel(modelId: string): { client: OpenAI; provider: ModelProvider } {
+  const provider: ModelProvider = getModelInfo(modelId)?.provider ?? "openai";
+  const existing = clients[provider];
+  if (existing) return { client: existing, provider };
+
+  if (provider === "anthropic") {
+    const created = new OpenAI({
+      apiKey: process.env.ANTHROPIC_API_KEY,
+      baseURL: "https://api.anthropic.com/v1/",
+    });
+    clients[provider] = created;
+    return { client: created, provider };
+  }
+
+  if (provider === "google") {
+    const created = new OpenAI({
+      apiKey: process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+      baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+    });
+    clients[provider] = created;
+    return { client: created, provider };
+  }
+
+  const created = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+  clients[provider] = created;
+  return { client: created, provider };
+}
 
 const CHAT_SYSTEM_PROMPT = `You are a friendly and knowledgeable AI assistant for Nova, a code generation platform. Your role is to:
 
@@ -136,8 +164,9 @@ export async function generateChatResponse(
     }
 
     if (context.files && Object.keys(context.files).length > 0) {
-      contextMessage += `\n## Project Files\nThis project contains ${Object.keys(context.files).length} files:\n`;
-      for (const [path, content] of Object.entries(context.files)) {
+      const safeFiles = Object.entries(context.files).filter(([path]) => !isEnvFilePath(path));
+      contextMessage += `\n## Project Files\nThis project contains ${safeFiles.length} files:\n`;
+      for (const [path, content] of safeFiles) {
         contextMessage += `\n### ${path}\n\`\`\`tsx\n${content}\n\`\`\`\n`;
       }
     }
@@ -147,18 +176,13 @@ export async function generateChatResponse(
     }
   }
 
-  // Build messages array
+  // Build messages array (single system prompt works across OpenAI, Anthropic, and Gemini)
+  const systemPrompt = contextMessage
+    ? `${CHAT_SYSTEM_PROMPT}\n\nHere is the current project context:${contextMessage}`
+    : CHAT_SYSTEM_PROMPT;
   const messages: OpenAI.ChatCompletionMessageParam[] = [
-    { role: "system", content: CHAT_SYSTEM_PROMPT },
+    { role: "system", content: systemPrompt },
   ];
-
-  // Add context if available
-  if (contextMessage) {
-    messages.push({
-      role: "system",
-      content: `Here is the current project context:${contextMessage}`,
-    });
-  }
 
   // Add conversation history
   for (const msg of history) {
@@ -173,12 +197,13 @@ export async function generateChatResponse(
 
   // Generate response using provided model or default to gpt-4o-mini
   const chatModel = model || "gpt-4o-mini";
-  const response = await openai().chat.completions.create({
+  const { client, provider } = clientForModel(chatModel);
+  const response = await client.chat.completions.create({
     model: chatModel,
     messages,
-    // o1 and GPT-5+ reject temperature and max_tokens; max_completion_tokens works on all.
+    // o1 and GPT-5+ reject temperature and max_tokens; max_completion_tokens works on all OpenAI models.
     ...(supportsTemperature(chatModel) ? { temperature: 0.7 } : {}),
-    max_completion_tokens: 1500,
+    ...(provider === "openai" ? { max_completion_tokens: 1500 } : { max_tokens: 1500 }),
   });
 
   return response.choices[0]?.message?.content ?? "I'm sorry, I couldn't generate a response.";

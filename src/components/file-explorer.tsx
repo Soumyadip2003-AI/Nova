@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/resizable";
 import { convertFilesToTreeItems, cn } from "@/lib/utils";
 import { diffLines } from "@/lib/diff";
+import { isEnvFilePath } from "@/lib/env-filter";
 import { TreeView } from "./tree-view";
 
 type FileCollection = { [path: string]: string };
@@ -334,9 +335,11 @@ export const FileExplorer = ({
     const handleDownloadAll = useCallback(async () => {
         const zip = new JSZip();
 
-        // Add all files to the zip
+        // Add all non-secret files to the zip, reflecting any inline edits saved in this session.
         Object.entries(files).forEach(([path, content]) => {
-            zip.file(path, content);
+            if (isEnvFilePath(path)) return;
+            const key = `${fragmentId ?? ""}::${path}`;
+            zip.file(path, savedOverrides[key] ?? content);
         });
 
         // Generate the zip file
@@ -351,7 +354,7 @@ export const FileExplorer = ({
         link.click();
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
-    }, [files]);
+    }, [files, fragmentId, savedOverrides]);
 
     return (
         <ResizablePanelGroup direction="horizontal">

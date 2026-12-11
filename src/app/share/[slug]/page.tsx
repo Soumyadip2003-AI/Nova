@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
+import { isEnvFilePath } from "@/lib/env-filter";
 import { ShareView } from "./share-view";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ function normalizeFiles(rawFiles: unknown): Record<string, string> {
     }
     const result: Record<string, string> = {};
     for (const [key, value] of Object.entries(rawFiles as Record<string, unknown>)) {
-        if (typeof value === "string") {
+        if (typeof value === "string" && !isEnvFilePath(key)) {
             result[key] = value;
         }
     }

@@ -13,8 +13,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useEffect, useState } from "react";
-import { AI_MODELS, DEFAULT_EFFORT, EFFORTS, EFFORT_LABELS, supportsEffort, type Effort, type ModelId, type ModelInfo } from "@/lib/models";
+import { Fragment, useEffect, useState } from "react";
+import { AI_MODELS, DEFAULT_EFFORT, EFFORTS, EFFORT_LABELS, supportsEffort, type Effort, type ModelId, type ModelInfo, type ModelProvider } from "@/lib/models";
 import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
 
@@ -35,6 +35,12 @@ const MODEL_ICONS: Record<string, React.ReactNode> = {
 
 const groupLabel = "flex items-center gap-1.5 text-xs font-medium text-muted-foreground";
 
+const PROVIDER_GROUPS: { id: ModelProvider; label: string }[] = [
+  { id: "openai", label: "OpenAI" },
+  { id: "anthropic", label: "Anthropic" },
+  { id: "google", label: "Google" },
+];
+
 export const ModelSelector = ({ value, onChange, disabled, className, id }: Props) => {
   const trpc = useTRPC();
   const { isSignedIn } = useAuth();
@@ -43,11 +49,17 @@ export const ModelSelector = ({ value, onChange, disabled, className, id }: Prop
     ...trpc.usage.status.queryOptions(),
     enabled: isSignedIn === true,
   });
+  const { data: providers } = useQuery({
+    ...trpc.models.providers.queryOptions(),
+    enabled: isSignedIn === true,
+  });
 
   const isPro = usage?.plan === "PRO";
-  // Everyone sees every model; Free users see Pro models locked, so they know
-  // what Pro unlocks. The server enforces the same rule.
-  const availableModels: ModelInfo[] = Object.values(AI_MODELS);
+  // Everyone sees every model from configured providers; Free users see Pro models
+  // locked, so they know what Pro unlocks. While loading, show only OpenAI models.
+  const availableModels: ModelInfo[] = Object.values(AI_MODELS).filter((m) =>
+    providers ? providers[m.provider] : m.provider === "openai"
+  );
   const item = (model: ModelInfo) => {
     const locked = !isPro && model.tier === "pro";
     return (
@@ -65,9 +77,11 @@ export const ModelSelector = ({ value, onChange, disabled, className, id }: Prop
     );
   };
 
-  // Group models by category
-  const standardModels = availableModels.filter(m => m.category === "standard");
-  const flagshipModels = availableModels.filter(m => m.category === "flagship");
+  // Group models by provider
+  const visibleGroups = PROVIDER_GROUPS.map((group) => ({
+    ...group,
+    models: availableModels.filter((m) => m.provider === group.id),
+  })).filter((group) => group.models.length > 0);
 
   // Get current model info for display
   const currentModel = AI_MODELS[value as ModelId];
@@ -100,29 +114,17 @@ export const ModelSelector = ({ value, onChange, disabled, className, id }: Prop
         </SelectValue>
       </SelectTrigger>
       <SelectContent align="start" className="rounded-2xl border border-border">
-        {standardModels.length > 0 && (
-          <SelectGroup>
-            <SelectLabel className={groupLabel}>
-              {MODEL_ICONS.standard}
-              Standard
-            </SelectLabel>
-            {standardModels.map(item)}
-          </SelectGroup>
-        )}
-
-
-        {flagshipModels.length > 0 && (
-          <>
-            <SelectSeparator />
+        {visibleGroups.map((group, index) => (
+          <Fragment key={group.id}>
+            {index > 0 && <SelectSeparator />}
             <SelectGroup>
               <SelectLabel className={groupLabel}>
-                {MODEL_ICONS.flagship}
-                Flagship
+                {group.label}
               </SelectLabel>
-              {flagshipModels.map(item)}
+              {group.models.map(item)}
             </SelectGroup>
-          </>
-        )}
+          </Fragment>
+        ))}
 
         {!isPro && (
           <>

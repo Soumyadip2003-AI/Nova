@@ -1,7 +1,9 @@
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { prisma } from "@/lib/db";
+import { requireFragmentAccess } from "@/lib/project-access";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
+import { isEnvFilePath } from "@/lib/env-filter";
 import { readSandboxLogs, writeSandboxFile } from "@/lib/sandbox-sync";
 
 const relativeFilePathSchema = z
@@ -25,28 +27,18 @@ export const sandboxRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            const fragment = await prisma.fragment.findFirst({
-                where: {
-                    id: input.fragmentId,
-                    message: {
-                        project: {
-                            userId: ctx.auth.userId,
-                        },
-                    },
-                },
-                select: {
-                    id: true,
-                    sandboxUrl: true,
-                    files: true,
-                },
-            });
-
-            if (!fragment) {
+            if (isEnvFilePath(input.path)) {
                 throw new TRPCError({
-                    code: "NOT_FOUND",
-                    message: "Version not found",
+                    code: "BAD_REQUEST",
+                    message: "Environment files (.env*) cannot be edited directly. Manage secrets in Project Secrets.",
                 });
             }
+
+            const { fragment } = await requireFragmentAccess(
+                input.fragmentId,
+                ctx.auth.userId,
+                "EDITOR",
+            );
 
             const existingFiles: Record<string, string> =
                 fragment.files &&
@@ -84,26 +76,11 @@ export const sandboxRouter = createTRPCRouter({
             }),
         )
         .query(async ({ input, ctx }) => {
-            const fragment = await prisma.fragment.findFirst({
-                where: {
-                    id: input.fragmentId,
-                    message: {
-                        project: {
-                            userId: ctx.auth.userId,
-                        },
-                    },
-                },
-                select: {
-                    sandboxUrl: true,
-                },
-            });
-
-            if (!fragment) {
-                throw new TRPCError({
-                    code: "NOT_FOUND",
-                    message: "Version not found",
-                });
-            }
+            const { fragment } = await requireFragmentAccess(
+                input.fragmentId,
+                ctx.auth.userId,
+                "EDITOR",
+            );
 
             return readSandboxLogs(fragment.sandboxUrl);
         }),

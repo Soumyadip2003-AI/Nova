@@ -28,6 +28,7 @@ interface Props {
     onNewFragment?: (fragment: Fragment) => void;
     pickedElement?: PickedElement | null;
     onClearPickedElement?: () => void;
+    readOnly?: boolean;
 }
 
 export const MessagesContainer = ({
@@ -37,6 +38,7 @@ export const MessagesContainer = ({
     onNewFragment,
     pickedElement,
     onClearPickedElement,
+    readOnly = false,
 }: Props) => {
     const bottomRef = useRef<HTMLDivElement>(null);
     const lastKnownFragmentIdRef = useRef<string | null>(null);
@@ -143,7 +145,7 @@ export const MessagesContainer = ({
                                 createdAt={message.createdAt}
                                 isActiveFragment={activeFragment?.id === message.fragment?.id}
                                 onFragmentClick={() => setActiveFragment(message.fragment)}
-                                canRestore={!!message.fragment && message.fragment.id !== lastFragmentId}
+                                canRestore={!readOnly && !!message.fragment && message.fragment.id !== lastFragmentId}
                                 onRestoreClick={(frag) => setRestoreTarget(frag)}
                                 type={message.type}
                             />
@@ -168,6 +170,7 @@ export const MessagesContainer = ({
                     onCancelThinking={handleCancel}
                     pickedElement={pickedElement}
                     onClearPickedElement={onClearPickedElement}
+                    readOnly={readOnly}
                 />
             </div>
 

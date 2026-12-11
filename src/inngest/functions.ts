@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { inngest } from "./client";
 import { NonRetriableError } from "inngest";
-import { SITE } from "@/lib/site";
-import {  openai, createAgent, createTool, createNetwork, createState, type Tool } from "@inngest/agent-kit";
+import { buildAgentModel } from "@/lib/providers";
+import { createAgent, createTool, createNetwork, createState, type Tool } from "@inngest/agent-kit";
 import { Sandbox} from "@e2b/code-interpreter"
 import { verifySandbox, browserCheck, repairPrompt, problemFiles, readSandboxFiles } from "./verify";
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
@@ -10,6 +10,8 @@ import { buildDesignBrief, promptWithBrief } from "./design-brief";
 import { ensureDevServer, installDependencies, writeProjectAssets } from "@/lib/project-files";
 import { restoreSqliteSnapshot, saveSqliteSnapshot } from "@/lib/db-snapshot";
 import { attachmentsSchema } from "@/lib/attachments";
+import { envFileContent, getProjectEnv, projectEnvKeys } from "@/lib/project-env";
+import { isEnvFilePath, stripEnvFiles } from "@/lib/env-filter";
 /** A command as one readable line for the thinking log. */
 const shortCommand = (cmd: string) => {
   const line = cmd.trim().split("\n")[0];
@@ -133,7 +135,7 @@ export const codeAgentFunction = inngest.createFunction(
     const selectedModel = event.data.model || "gpt-4o-mini";
 
     // Check if this is a reasoning model (o1 family)
-    const { isReasoningModel, agentParameters } = await import("@/lib/models");
+    const { isReasoningModel } = await import("@/lib/models");
     const useReasoningModel = isReasoningModel(selectedModel);
 
     // Create thinking message to track progress
@@ -205,23 +207,42 @@ export const codeAgentFunction = inngest.createFunction(
           include: { fragment: true },
         });
 
+        const existingFiles = existingProject?.fragment?.files
+          ? (existingProject.fragment.files as Record<string, string>)
+          : null;
+
         // If there are existing files, load them into the sandbox
-        if (existingProject?.fragment?.files) {
-          const files = existingProject.fragment.files as Record<string, string>;
-          for (const [path, content] of Object.entries(files)) {
+        if (existingFiles) {
+          for (const [path, content] of Object.entries(existingFiles)) {
+            if (isEnvFilePath(path)) continue;
             await sandbox.files.write(path, content);
           }
-          if (existingProject.fragment.dbSnapshotPath) {
+          if (existingProject?.fragment?.dbSnapshotPath) {
             await restoreSqliteSnapshot(sandbox, existingProject.fragment.dbSnapshotPath).catch(() => false);
-          }
-          // A full-stack app saves its package.json; its packages are not in the template.
-          if (files["package.json"]) {
-            await installDependencies(sandbox, files);
-            await ensureDevServer(sandbox, 45_000);
           }
         }
         // The user's uploaded images, so the app can use them (/uploads/...).
         await writeProjectAssets(sandbox, event.data.projectId);
+
+        // Inject per-project secrets into .env.local; never break a build if secrets fail.
+        let injectedEnv = false;
+        try {
+          const projectEnv = await getProjectEnv(event.data.projectId);
+          if (Object.keys(projectEnv).length > 0) {
+            await sandbox.files.write(".env.local", envFileContent(projectEnv));
+            injectedEnv = true;
+          }
+        } catch (error) {
+          console.error("Failed to inject project environment variables into sandbox:", error);
+        }
+
+        // A full-stack app saves its package.json; its packages are not in the template.
+        if (existingFiles?.["package.json"]) {
+          await installDependencies(sandbox, existingFiles);
+          await ensureDevServer(sandbox, 45_000, injectedEnv);
+        } else if (injectedEnv) {
+          await ensureDevServer(sandbox, 45_000, true);
+        }
 
         // Complete immediately after sandbox is created
         await completeCurrentThinkingStep(thinkingMessage.id);
@@ -234,14 +255,7 @@ export const codeAgentFunction = inngest.createFunction(
       name: "code-agent",
       system: PROMPT,
       description: "An expert coding agent",
-      model: openai({
-        model: selectedModel,
-        // Through Nova's pass-through so OpenAI's error text is logged.
-        baseUrl: `${SITE.url}/api/ai/openai/`,
-        // Reasoning-era models (o1, GPT-5 and later) reject a custom temperature.
-        // Per-model parameters: GPT-5/6 need reasoning_effort "none" to use tools.
-        defaultParameters: agentParameters(selectedModel, event.data.effort),
-      }),
+      model: buildAgentModel(selectedModel, event.data.effort),
       tools:[
         createTool({
           name: "terminal",
@@ -417,6 +431,18 @@ export const codeAgentFunction = inngest.createFunction(
         if (design?.brief) agentInput = promptWithBrief(event.data.value, design);
       }
 
+      const envKeys = await step.run("project-env-keys", async () => {
+        try {
+          return await projectEnvKeys(event.data.projectId);
+        } catch (error) {
+          console.error("Failed to load project environment variable keys:", error);
+          return [];
+        }
+      });
+      if (envKeys.length > 0) {
+        agentInput = `${agentInput}\n\nEnvironment variables available via process.env: ${envKeys.join(", ")}. Their values are secret: never print, log, or hardcode them.`;
+      }
+
       // Add thinking step before agent starts - different messaging for reasoning models
       await step.run("start-generation", async () => {
         const { getModelInfo, supportsEffort, EFFORT_LABELS, DEFAULT_EFFORT } = await import("@/lib/models");
@@ -451,7 +477,9 @@ export const codeAgentFunction = inngest.createFunction(
           orderBy: { createdAt: "desc" },
           select: { files: true },
         });
-        return Object.keys((last?.files as Record<string, string> | undefined) ?? {});
+        return Object.keys((last?.files as Record<string, string> | undefined) ?? {}).filter(
+          (filePath) => !isEnvFilePath(filePath),
+        );
       });
       for (let attempt = 1; attempt <= MAX_REPAIRS + 1; attempt++) {
         const changed = [...new Set([...Object.keys(result.state.data.files || {}), ...earlierFiles])];
@@ -529,7 +557,10 @@ export const codeAgentFunction = inngest.createFunction(
           orderBy: { createdAt: "desc" },
           select: { files: true },
         });
-        const merged: Record<string, string> = { ...((last?.files as Record<string, string> | undefined) ?? {}), ...files };
+        const merged: Record<string, string> = stripEnvFiles({
+          ...((last?.files as Record<string, string> | undefined) ?? {}),
+          ...files,
+        });
         if (dependenciesChanged) merged["package.json"] = merged["package.json"] ?? "";
         const sandbox = await getSandbox(sandboxId);
         for (const path of Object.keys(merged)) {
@@ -540,7 +571,7 @@ export const codeAgentFunction = inngest.createFunction(
             if (!merged[path]) delete merged[path];
           }
         }
-        return merged;
+        return stripEnvFiles(merged);
       });
       // An error only when the project has no files at all.
       const isError = Object.keys(projectFiles).length === 0;
@@ -715,7 +746,7 @@ export const codeAgentFunction = inngest.createFunction(
       return {
         url: sandboxUrl,
         title: projectName,
-        files: files,
+        files: stripEnvFiles(files),
         summary: result.state.data.summary,
 
       };

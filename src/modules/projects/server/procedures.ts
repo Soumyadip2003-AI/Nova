@@ -2,6 +2,7 @@ import { EFFORTS } from "@/lib/models";
 import { attachmentProblem, attachmentsSchema } from "@/lib/attachments";
 import { inngest } from "@/inngest/client";
 import { prisma } from "@/lib/db";
+import { requireFragmentAccess, requireProjectAccess } from "@/lib/project-access";
 import { protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod"
 import { TRPCError } from "@trpc/server";
@@ -11,7 +12,10 @@ export const projectsRouter = createTRPCRouter({
         .query(async ({ctx}) => {
             const projects = await prisma.project.findMany({
                 where:{
-                    userId: ctx.auth.userId,
+                    OR: [
+                        { userId: ctx.auth.userId },
+                        { members: { some: { userId: ctx.auth.userId } } },
+                    ],
                 },
                 orderBy: {
                     updatedAt: "desc",
@@ -28,26 +32,22 @@ export const projectsRouter = createTRPCRouter({
                     },
                 },
             });
-            return projects;
+            return projects.map((project) => ({
+                ...project,
+                isOwner: project.userId === ctx.auth.userId,
+            }));
         }),
     getOne: protectedProcedure
      .input(z.object({
         id:z.string().min(1, { message: " ID is required" }),
      }))
      .query(async ({input,ctx}) => {
-            const existingProject = await prisma.project.findUnique({
-                where:{
-                    id:input.id,
-                    userId: ctx.auth.userId,
-                },
-            });
-            if(!existingProject){
-                throw new TRPCError({
-                    code: "NOT_FOUND",
-                    message: "Project not found",
-                });
-            }
-            return existingProject;
+            const { project, role } = await requireProjectAccess(
+                input.id,
+                ctx.auth.userId,
+                "VIEWER",
+            );
+            return { ...project, role };
         }),
     create: protectedProcedure
         .input(
@@ -64,6 +64,7 @@ export const projectsRouter = createTRPCRouter({
             // Check if user has credits (but don't consume yet - will consume after successful generation)
             const { getUsageStatus } = await import("@/lib/usage");
             const { isModelAvailable, getDefaultModel } = await import("@/lib/models");
+            const { isProviderConfigured } = await import("@/lib/providers");
             const usageStatus = await getUsageStatus();
 
             // Out of credits, or this user already has the most builds running at once.
@@ -77,7 +78,7 @@ export const projectsRouter = createTRPCRouter({
             const attachmentIssue = attachmentProblem(attachments, ctx.auth.userId, isPro ? "PRO" : "FREE");
             if (attachmentIssue) throw new TRPCError({ code: "BAD_REQUEST", message: attachmentIssue });
             let selectedModel = input.model;
-            if (!selectedModel || !isModelAvailable(selectedModel, isPro)) {
+            if (!selectedModel || !(isModelAvailable(selectedModel, isPro) && isProviderConfigured(selectedModel))) {
                 selectedModel = getDefaultModel(isPro);
             }
 
@@ -135,19 +136,7 @@ export const projectsRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input ,ctx}) => {
-            const existingProject = await prisma.project.findUnique({
-                where: {
-                    userId: ctx.auth.userId,
-                    id: input.id,
-                },
-            });
-
-            if (!existingProject) {
-                throw new TRPCError({
-                    code: "NOT_FOUND",
-                    message: "Project not found",
-                });
-            }
+            await requireProjectAccess(input.id, ctx.auth.userId, "OWNER");
 
             const { projectUploadPathnames, deleteUploads } = await import("@/lib/project-files");
             const uploads = await projectUploadPathnames(input.id);
@@ -155,7 +144,6 @@ export const projectsRouter = createTRPCRouter({
             await prisma.project.delete({
                 where: {
                     id: input.id,
-                    userId: ctx.auth.userId,
                 },
             });
 
@@ -170,22 +158,22 @@ export const projectsRouter = createTRPCRouter({
     previewAlive: protectedProcedure
         .input(z.object({ fragmentId: z.string().min(1) }))
         .query(async ({ input, ctx }) => {
-            const fragment = await prisma.fragment.findFirst({
-                where: { id: input.fragmentId, message: { project: { userId: ctx.auth.userId } } },
-                select: { sandboxUrl: true },
-            });
-            if (!fragment) throw new TRPCError({ code: "NOT_FOUND", message: "Version not found" });
+            const { fragment } = await requireFragmentAccess(
+                input.fragmentId,
+                ctx.auth.userId,
+                "VIEWER",
+            );
             const { isPreviewAlive } = await import("@/lib/preview");
             return { alive: await isPreviewAlive(fragment.sandboxUrl) };
         }),
     restartPreview: protectedProcedure
         .input(z.object({ fragmentId: z.string().min(1) }))
         .mutation(async ({ input, ctx }) => {
-            const fragment = await prisma.fragment.findFirst({
-                where: { id: input.fragmentId, message: { project: { userId: ctx.auth.userId } } },
-                include: { message: { select: { projectId: true } } },
-            });
-            if (!fragment) throw new TRPCError({ code: "NOT_FOUND", message: "Version not found" });
+            const { fragment, projectId } = await requireFragmentAccess(
+                input.fragmentId,
+                ctx.auth.userId,
+                "VIEWER",
+            );
 
             const { isPreviewAlive, startPreview } = await import("@/lib/preview");
             // Already running (or restarted a moment ago): reuse it instead of
@@ -197,7 +185,7 @@ export const projectsRouter = createTRPCRouter({
             const sandboxUrl = await startPreview(
                 fragment.files as Record<string, string>,
                 isPro,
-                fragment.message.projectId,
+                projectId,
                 fragment.dbSnapshotPath,
             );
             return prisma.fragment.update({ where: { id: fragment.id }, data: { sandboxUrl } });
@@ -211,31 +199,21 @@ export const projectsRouter = createTRPCRouter({
         )
         .mutation(async ({ input, ctx }) => {
             const { isModelAvailable } = await import("@/lib/models");
+            const { isProviderConfigured } = await import("@/lib/providers");
             const { getUsageStatus } = await import("@/lib/usage");
 
-            // Verify project ownership
-            const existingProject = await prisma.project.findUnique({
-                where: {
-                    id: input.id,
-                    userId: ctx.auth.userId,
-                },
-            });
-
-            if (!existingProject) {
-                throw new TRPCError({
-                    code: "NOT_FOUND",
-                    message: "Project not found",
-                });
-            }
+            await requireProjectAccess(input.id, ctx.auth.userId, "EDITOR");
 
             // Validate model based on user plan
             const usageStatus = await getUsageStatus();
             const isPro = usageStatus.plan === "PRO";
 
-            if (!isModelAvailable(input.model, isPro)) {
+            if (!(isModelAvailable(input.model, isPro) && isProviderConfigured(input.model))) {
                 throw new TRPCError({
-                    code: "FORBIDDEN",
-                    message: "This model requires a Pro subscription",
+                    code: isModelAvailable(input.model, isPro) ? "BAD_REQUEST" : "FORBIDDEN",
+                    message: isModelAvailable(input.model, isPro)
+                        ? "This model provider is not configured on the server"
+                        : "This model requires a Pro subscription",
                 });
             }
 
@@ -254,13 +232,7 @@ export const projectsRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            const existing = await prisma.project.findUnique({
-                where: { id: input.id, userId: ctx.auth.userId },
-                select: { id: true },
-            });
-            if (!existing) {
-                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-            }
+            await requireProjectAccess(input.id, ctx.auth.userId, "EDITOR");
             return prisma.project.update({
                 where: { id: input.id },
                 data: { name: input.name },
@@ -269,13 +241,11 @@ export const projectsRouter = createTRPCRouter({
     duplicate: protectedProcedure
         .input(z.object({ id: z.string().min(1, { message: "ID is required" }) }))
         .mutation(async ({ input, ctx }) => {
-            const existing = await prisma.project.findUnique({
-                where: { id: input.id, userId: ctx.auth.userId },
-                select: { id: true, name: true, model: true },
-            });
-            if (!existing) {
-                throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
-            }
+            const { project: existing } = await requireProjectAccess(
+                input.id,
+                ctx.auth.userId,
+                "EDITOR",
+            );
 
             const latestFragment = await prisma.fragment.findFirst({
                 where: { message: { projectId: existing.id } },
@@ -319,16 +289,12 @@ export const projectsRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            const source = await prisma.fragment.findFirst({
-                where: {
-                    id: input.fragmentId,
-                    message: {
-                        projectId: input.projectId,
-                        project: { userId: ctx.auth.userId },
-                    },
-                },
-            });
-            if (!source) {
+            const { fragment: source, projectId: fragmentProjectId } = await requireFragmentAccess(
+                input.fragmentId,
+                ctx.auth.userId,
+                "EDITOR",
+            );
+            if (fragmentProjectId !== input.projectId) {
                 throw new TRPCError({ code: "NOT_FOUND", message: "Version not found" });
             }
 

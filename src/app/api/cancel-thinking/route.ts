@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
 import { prisma } from "@/lib/db";
+import { getProjectAccess } from "@/lib/project-access";
 import { cleanupThinkingMessageWithError, ThinkingErrorType } from "@/lib/thinking-helpers";
 import { inngest } from "@/inngest/client";
 
@@ -23,20 +24,17 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const { projectId } = body;
 
-    if (!projectId) {
+    if (typeof projectId !== "string" || !projectId) {
       return NextResponse.json(
         { success: false, error: "projectId is required" },
         { status: 400 }
       );
     }
 
-    // Verify project exists and belongs to the user
-    const project = await prisma.project.findFirst({
-      where: { id: projectId, userId },
-      select: { id: true },
-    });
+    // Verify project exists and caller has EDITOR or OWNER access
+    const access = await getProjectAccess(projectId, userId);
 
-    if (!project) {
+    if (!access || access.role === "VIEWER") {
       return NextResponse.json(
         { success: false, error: "Project not found" },
         { status: 404 }

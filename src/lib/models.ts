@@ -1,3 +1,5 @@
+export type ModelProvider = "openai" | "anthropic" | "google";
+
 export const AI_MODELS = {
   "gpt-6-luna": {
     id: "gpt-6-luna",
@@ -5,6 +7,7 @@ export const AI_MODELS = {
     description: "Newest small model, fast and low cost",
     tier: "free",
     category: "standard",
+    provider: "openai",
   },
   "gpt-4o-mini": {
     id: "gpt-4o-mini",
@@ -12,6 +15,7 @@ export const AI_MODELS = {
     description: "Fast and efficient for most tasks",
     tier: "free",
     category: "standard",
+    provider: "openai",
   },
   "gpt-4o": {
     id: "gpt-4o",
@@ -19,6 +23,7 @@ export const AI_MODELS = {
     description: "Most capable standard model",
     tier: "pro",
     category: "standard",
+    provider: "openai",
   },
   "gpt-4-turbo": {
     id: "gpt-4-turbo",
@@ -26,6 +31,7 @@ export const AI_MODELS = {
     description: "High performance with larger context",
     tier: "pro",
     category: "standard",
+    provider: "openai",
   },
   "gpt-6.1-terra": {
     id: "gpt-6.1-terra",
@@ -33,6 +39,7 @@ export const AI_MODELS = {
     description: "Balanced speed and quality",
     tier: "pro",
     category: "standard",
+    provider: "openai",
   },
   "gpt-6.2-sol": {
     id: "gpt-6.2-sol",
@@ -40,6 +47,7 @@ export const AI_MODELS = {
     description: "Strong at multistep tasks",
     tier: "pro",
     category: "flagship",
+    provider: "openai",
   },
   "gpt-6.2-astra": {
     id: "gpt-6.2-astra",
@@ -47,6 +55,7 @@ export const AI_MODELS = {
     description: "Most capable, for complex apps",
     tier: "pro",
     category: "flagship",
+    provider: "openai",
   },
   "gpt-5.1": {
     id: "gpt-5.1",
@@ -54,6 +63,23 @@ export const AI_MODELS = {
     description: "Latest flagship model",
     tier: "pro",
     category: "flagship",
+    provider: "openai",
+  },
+  "claude-sonnet-4-5": {
+    id: "claude-sonnet-4-5",
+    name: "Claude Sonnet 4.5",
+    description: "Anthropic's fast, highly capable coding model",
+    tier: "pro",
+    category: "flagship",
+    provider: "anthropic",
+  },
+  "gemini-2.5-pro": {
+    id: "gemini-2.5-pro",
+    name: "Gemini 2.5 Pro",
+    description: "Google's flagship reasoning and coding model",
+    tier: "pro",
+    category: "flagship",
+    provider: "google",
   },
 } as const;
 
@@ -132,6 +158,9 @@ export function supportsTemperature(modelId: string): boolean {
  * reasoning models reject it.
  */
 export function agentParameters(modelId: string, effort?: string): Record<string, unknown> {
+  const provider = getModelInfo(modelId)?.provider;
+  if (provider === "anthropic") return { max_tokens: 16000 };
+  if (provider === "google") return {};
   if (supportsTemperature(modelId)) return { temperature: 0.1 };
   // GPT-6.2 Sol and Astra reject "none"; any other effort sends the call
   // through /v1/responses (see src/lib/openai-responses.ts).
