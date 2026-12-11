@@ -19,8 +19,10 @@ import Link from "next/link";
 import { format } from "date-fns";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { EffortSelector, ModelSelector, useEffort } from "@/components/model-selector";
+import { DesignPresetSelector, type DesignPresetValue } from "@/components/design-preset-selector";
 import { AttachButton, AttachmentTray, useAttachments } from "@/components/attachments";
 import { getDefaultModel } from "@/lib/models";
+import type { DesignPresetId } from "@/lib/design-presets";
 
 const formSchema = z.object({
     value: z.string()
@@ -49,6 +51,7 @@ export const ProjectForm = () => {
     // Model selection state
     const [selectedModel, setSelectedModel] = useState<string>(() => getDefaultModel(false));
     const [effort, setEffort] = useEffort();
+    const [selectedPreset, setSelectedPreset] = useState<DesignPresetValue>("auto");
     const references = useAttachments();
 
     // Update default model when plan status changes
@@ -123,6 +126,7 @@ export const ProjectForm = () => {
             value: submittedValue,
             model: selectedModel,
             effort,
+            designPreset: selectedPreset === "auto" ? undefined : selectedPreset,
             attachments: references.attachments.length ? references.attachments : undefined,
         });
 
@@ -136,12 +140,15 @@ export const ProjectForm = () => {
         });
     };
 
-    const onSelect = (value: string) => {
+    const onSelect = (value: string, preset?: DesignPresetId) => {
         form.setValue("value", value, {
             shouldDirty: true,
             shouldTouch: true,
             shouldValidate: true,
         });
+        if (preset) {
+            setSelectedPreset(preset);
+        }
     };
 
     const isButtonDisabled = !form.formState.isValid || createProject.isPending || (isSignedIn && isOutOfCredits);
@@ -195,8 +202,13 @@ export const ProjectForm = () => {
                     <AttachmentTray state={references} className="px-0 pt-1" />
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex min-w-0 flex-wrap items-center gap-3">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
                             <AttachButton state={references} disabled={isSubmitting} />
+                            <DesignPresetSelector
+                                value={selectedPreset}
+                                onChange={setSelectedPreset}
+                                disabled={isSubmitting}
+                            />
                             {isSignedIn && (
                                 <ModelSelector
                                     value={selectedModel}
@@ -270,7 +282,7 @@ export const ProjectForm = () => {
                         <button
                             key={template.title}
                             type="button"
-                            onClick={() => onSelect(template.prompt)}
+                            onClick={() => onSelect(template.prompt, template.preset)}
                             className={cn(
                                 "h-8 rounded-full bg-white/95 px-3.5 text-[13px] font-medium text-[#0b1b33] shadow-sm ring-1 ring-border transition-transform lg:ring-0",
                                 "hover:-translate-y-px hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
