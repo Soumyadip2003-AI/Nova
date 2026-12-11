@@ -1,10 +1,12 @@
 import {  createTRPCRouter } from '../init';
+import { envRouter } from '@/modules/projects/server/env-router';
 import { messagesRouter } from '@/modules/messages/server/procedures';
 import { projectsRouter } from '@/modules/projects/server/procedures';
 import { publishRouter } from '@/modules/projects/server/publish-router';
 import { sandboxRouter } from '@/modules/projects/server/sandbox-router';
 import { usageRouter } from '@/modules/usage/server/procedures';
 export const appRouter = createTRPCRouter({
+  env: envRouter,
   messages:messagesRouter,
   projects:projectsRouter,
   publish: publishRouter,

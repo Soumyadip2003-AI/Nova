@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { Logo } from "@/components/logo";
 import { FileExplorer } from "@/components/file-explorer";
+import { stripEnvFiles } from "@/lib/env-filter";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
@@ -51,7 +52,8 @@ export function ShareView({ projectName, fragment }: ShareViewProps) {
     const [tabState, setTabState] = useState<"preview" | "code">("preview");
     const [iframeKey, setIframeKey] = useState(0);
 
-    const hasFiles = Boolean(fragment && Object.keys(fragment.files).length > 0);
+    const visibleFiles = fragment ? stripEnvFiles(fragment.files) : {};
+    const hasFiles = Object.keys(visibleFiles).length > 0;
     const hasPreview = Boolean(fragment?.sandboxUrl);
 
     return (
@@ -174,7 +176,7 @@ export function ShareView({ projectName, fragment }: ShareViewProps) {
                         className="m-0 min-h-0 flex-1 overflow-hidden rounded-2xl bg-card shadow-float data-[state=inactive]:hidden"
                     >
                         {hasFiles && fragment ? (
-                            <FileExplorer key={fragment.id} files={fragment.files} />
+                            <FileExplorer key={fragment.id} files={visibleFiles} />
                         ) : (
                             <EmptyState
                                 icon={CodeIcon}
