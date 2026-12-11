@@ -59,7 +59,7 @@ export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
 
     const [inviteEmail, setInviteEmail] = useState("");
     const [inviteRole, setInviteRole] = useState<MemberRole>("EDITOR");
-    const [latestInviteUrl, setLatestInviteUrl] = useState<string | null>(null);
+    const [latestInvite, setLatestInvite] = useState<{ id: string; url: string } | null>(null);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
     const { data, isLoading, error } = useQuery(
@@ -78,7 +78,7 @@ export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
         trpc.team.invite.mutationOptions({
             onSuccess: (created) => {
                 setInviteEmail("");
-                setLatestInviteUrl(normalizeInviteUrl(created.url));
+                setLatestInvite({ id: created.id, url: normalizeInviteUrl(created.url) });
                 invalidateTeam();
                 toast.success("Invite link created");
             },
@@ -88,7 +88,10 @@ export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
 
     const revokeInviteMutation = useMutation(
         trpc.team.revokeInvite.mutationOptions({
-            onSuccess: () => {
+            onSuccess: (_res, variables) => {
+                setLatestInvite((prev) =>
+                    prev?.id === variables.inviteId ? null : prev,
+                );
                 invalidateTeam();
                 toast.success("Invite revoked");
             },
@@ -351,7 +354,7 @@ export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
                                 </Button>
                             </div>
 
-                            {latestInviteUrl && (
+                            {latestInvite && (
                                 <div className="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/40 p-3">
                                     <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
                                         <LinkIcon className="size-3.5 text-muted-foreground" aria-hidden />
@@ -360,7 +363,7 @@ export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
                                     <div className="flex items-center gap-2">
                                         <Input
                                             readOnly
-                                            value={latestInviteUrl}
+                                            value={latestInvite.url}
                                             aria-label="Invite link"
                                             className="h-8 rounded-full bg-card font-mono text-xs"
                                         />
@@ -368,7 +371,7 @@ export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
                                             type="button"
                                             size="sm"
                                             variant="outline"
-                                            onClick={() => handleCopy("latest", latestInviteUrl)}
+                                            onClick={() => handleCopy("latest", latestInvite.url)}
                                             className="h-8 shrink-0 gap-1.5 rounded-full px-3 text-xs"
                                         >
                                             {copiedKey === "latest" ? (

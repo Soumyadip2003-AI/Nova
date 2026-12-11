@@ -112,7 +112,7 @@ export const ProjectHeader = ({ projectId }: Props) => {
     const onModelChange = (next: string) => updateModel.mutate({ id: projectId, model: next });
 
     return (
-        <div className="flex min-w-0 items-center gap-2 md:gap-4">
+        <div className="flex min-w-0 flex-1 items-center gap-2 md:gap-4">
             <h1 className="sr-only">{project.name}</h1>
             {isRenaming ? (
                 <form
@@ -168,7 +168,7 @@ export const ProjectHeader = ({ projectId }: Props) => {
                         className="group flex min-w-0 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                         <Logo size={22} />
-                        <span className="truncate text-base font-bold tracking-[-0.02em] max-w-[6rem] sm:max-w-[16rem]">
+                        <span className="truncate text-base font-bold tracking-[-0.02em] max-w-[10rem] sm:max-w-[16rem]">
                             {project.name}
                         </span>
                         <ChevronDownIcon
@@ -293,8 +293,8 @@ export const ProjectHeader = ({ projectId }: Props) => {
             </DropdownMenu>
             )}
 
-            {/* Small screens: the picker sits beside the menu, not inside it */}
-            <div className="min-w-0 md:hidden">
+            {/* Tablet screens: show compact picker beside menu; phones use the chat composer picker */}
+            <div className="hidden min-w-0 sm:block md:hidden">
                 <ModelSelector
                     value={model}
                     onChange={onModelChange}

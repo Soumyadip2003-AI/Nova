@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
+    ClockIcon,
     CodeIcon,
     ExternalLinkIcon,
     EyeIcon,
@@ -25,6 +26,7 @@ export interface ShareFragmentData {
 interface ShareViewProps {
     projectName: string;
     fragment: ShareFragmentData | null;
+    previewAlive?: boolean;
 }
 
 const tabTriggerClass =
@@ -34,10 +36,12 @@ const EmptyState = ({
     icon: Icon,
     title,
     body,
+    action,
 }: {
     icon: typeof EyeIcon;
     title: string;
     body: string;
+    action?: ReactNode;
 }) => (
     <div className="flex h-full flex-col items-center justify-center p-8 text-center">
         <span className="mb-5 flex size-12 items-center justify-center rounded-full bg-accent text-accent-foreground">
@@ -45,10 +49,11 @@ const EmptyState = ({
         </span>
         <h2 className="text-xl font-bold text-balance">{title}</h2>
         <p className="mt-2 max-w-xs text-sm text-muted-foreground text-pretty">{body}</p>
+        {action ? <div className="mt-5">{action}</div> : null}
     </div>
 );
 
-export function ShareView({ projectName, fragment }: ShareViewProps) {
+export function ShareView({ projectName, fragment, previewAlive = true }: ShareViewProps) {
     const [tabState, setTabState] = useState<"preview" | "code">("preview");
     const [iframeKey, setIframeKey] = useState(0);
 
@@ -111,7 +116,7 @@ export function ShareView({ projectName, fragment }: ShareViewProps) {
                         value="preview"
                         className="m-0 min-h-0 flex-1 overflow-hidden rounded-2xl bg-card shadow-float data-[state=inactive]:hidden"
                     >
-                        {hasPreview && fragment ? (
+                        {hasPreview && previewAlive && fragment ? (
                             <div className="flex h-full w-full flex-col bg-card">
                                 <div className="flex items-center gap-1.5 border-b border-border p-2">
                                     <Button
@@ -162,11 +167,41 @@ export function ShareView({ projectName, fragment }: ShareViewProps) {
                                     />
                                 </div>
                             </div>
+                        ) : hasPreview && !previewAlive ? (
+                            <EmptyState
+                                icon={ClockIcon}
+                                title="Preview paused"
+                                body="This live sandbox went to sleep after sitting idle. You can still browse every source file in the Code tab."
+                                action={
+                                    hasFiles ? (
+                                        <Button
+                                            type="button"
+                                            onClick={() => setTabState("code")}
+                                            className="h-9 gap-2 rounded-full px-5 text-sm font-medium"
+                                        >
+                                            <CodeIcon className="size-4" aria-hidden />
+                                            Browse code
+                                        </Button>
+                                    ) : undefined
+                                }
+                            />
                         ) : (
                             <EmptyState
                                 icon={EyeIcon}
                                 title="No preview available"
                                 body="This shared project does not have a live preview snapshot yet."
+                                action={
+                                    hasFiles ? (
+                                        <Button
+                                            type="button"
+                                            onClick={() => setTabState("code")}
+                                            className="h-9 gap-2 rounded-full px-5 text-sm font-medium"
+                                        >
+                                            <CodeIcon className="size-4" aria-hidden />
+                                            Browse code
+                                        </Button>
+                                    ) : undefined
+                                }
                             />
                         )}
                     </TabsContent>
