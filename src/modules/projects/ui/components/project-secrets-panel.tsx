@@ -46,6 +46,9 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
                 queryClient.invalidateQueries({
                     queryKey: trpc.env.list.queryKey({ projectId }),
                 });
+                queryClient.invalidateQueries({
+                    queryKey: trpc.backend.getStatus.queryKey({ projectId }),
+                });
                 toast.success(`Saved ${variables.key}`);
             },
             onError: (error) => {
@@ -60,6 +63,9 @@ export function ProjectSecretsPanel({ projectId }: ProjectSecretsPanelProps) {
             onSuccess: (_data, variables) => {
                 queryClient.invalidateQueries({
                     queryKey: trpc.env.list.queryKey({ projectId }),
+                });
+                queryClient.invalidateQueries({
+                    queryKey: trpc.backend.getStatus.queryKey({ projectId }),
                 });
                 toast.success(`Removed ${variables.key}`);
             },
