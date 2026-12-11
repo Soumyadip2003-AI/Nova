@@ -8,6 +8,7 @@ import { verifySandbox, browserCheck, repairPrompt, problemFiles, readSandboxFil
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
 import { buildDesignBrief, promptWithBrief } from "./design-brief";
 import { ensureDevServer, installDependencies, writeProjectAssets } from "@/lib/project-files";
+import { restoreSqliteSnapshot, saveSqliteSnapshot } from "@/lib/db-snapshot";
 import { attachmentsSchema } from "@/lib/attachments";
 /** A command as one readable line for the thinking log. */
 const shortCommand = (cmd: string) => {
@@ -209,6 +210,9 @@ export const codeAgentFunction = inngest.createFunction(
           const files = existingProject.fragment.files as Record<string, string>;
           for (const [path, content] of Object.entries(files)) {
             await sandbox.files.write(path, content);
+          }
+          if (existingProject.fragment.dbSnapshotPath) {
+            await restoreSqliteSnapshot(sandbox, existingProject.fragment.dbSnapshotPath).catch(() => false);
           }
           // A full-stack app saves its package.json; its packages are not in the template.
           if (files["package.json"]) {
@@ -557,7 +561,7 @@ export const codeAgentFunction = inngest.createFunction(
         return `https://${host}`;
       });
 
-      await step.run("save-result", async () => {
+      const savedMessage = await step.run("save-result", async () => {
         try {
           console.log("=== SAVE-RESULT STEP START ===");
           console.log("isError:", isError);
@@ -659,7 +663,12 @@ export const codeAgentFunction = inngest.createFunction(
                   files: projectFiles,
                 },
               }
-            }
+            },
+            include: {
+              fragment: {
+                select: { id: true },
+              },
+            },
           });
 
           console.log("✓ SUCCESS message created with ID:", message.id);
@@ -670,7 +679,28 @@ export const codeAgentFunction = inngest.createFunction(
           console.error("Error stack:", error instanceof Error ? error.stack : "no stack");
           throw error;
         }
-      })
+      });
+
+      // Best-effort snapshot of the app's SQLite database for persistence across restarts/versions.
+      if (savedMessage?.fragment?.id) {
+        const savedFragmentId = savedMessage.fragment.id;
+        await step.run("save-db-snapshot", async () => {
+          try {
+            const sandbox = await getSandbox(sandboxId);
+            const dbSnapshotPath = await saveSqliteSnapshot(sandbox, event.data.projectId, savedFragmentId);
+            if (dbSnapshotPath) {
+              await prisma.fragment.update({
+                where: { id: savedFragmentId },
+                data: { dbSnapshotPath },
+              });
+            }
+            return dbSnapshotPath;
+          } catch (error) {
+            console.error("Best-effort SQLite snapshot failed:", error);
+            return null;
+          }
+        });
+      }
 
       // A build the checks could not get working is not charged (see the Terms).
       if (unfixed.length) {

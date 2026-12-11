@@ -194,7 +194,12 @@ export const projectsRouter = createTRPCRouter({
 
             const { getUsageStatus } = await import("@/lib/usage");
             const isPro = (await getUsageStatus()).plan === "PRO";
-            const sandboxUrl = await startPreview(fragment.files as Record<string, string>, isPro, fragment.message.projectId);
+            const sandboxUrl = await startPreview(
+                fragment.files as Record<string, string>,
+                isPro,
+                fragment.message.projectId,
+                fragment.dbSnapshotPath,
+            );
             return prisma.fragment.update({ where: { id: fragment.id }, data: { sandboxUrl } });
         }),
     updateModel: protectedProcedure

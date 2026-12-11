@@ -7,6 +7,7 @@ import { MessageForm } from "./message-form";
 import { useEffect, useRef, useCallback, useState } from "react";
 import { Fragment } from "@/generated/prisma";
 import { MessageLoading, ThinkingData } from "./message-loading";
+import type { PickedElement } from "./element-picker";
 import { MessageCircleIcon } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -25,9 +26,18 @@ interface Props {
     activeFragment: Fragment | null;
     setActiveFragment: (fragment: Fragment | null) => void;
     onNewFragment?: (fragment: Fragment) => void;
+    pickedElement?: PickedElement | null;
+    onClearPickedElement?: () => void;
 }
 
-export const MessagesContainer = ({ projectId, activeFragment, setActiveFragment, onNewFragment }: Props) => {
+export const MessagesContainer = ({
+    projectId,
+    activeFragment,
+    setActiveFragment,
+    onNewFragment,
+    pickedElement,
+    onClearPickedElement,
+}: Props) => {
     const bottomRef = useRef<HTMLDivElement>(null);
     const lastKnownFragmentIdRef = useRef<string | null>(null);
     const trpc = useTRPC();
@@ -156,6 +166,8 @@ export const MessagesContainer = ({ projectId, activeFragment, setActiveFragment
                     projectId={projectId}
                     isThinking={!!lastThinkingMessage}
                     onCancelThinking={handleCancel}
+                    pickedElement={pickedElement}
+                    onClearPickedElement={onClearPickedElement}
                 />
             </div>
 

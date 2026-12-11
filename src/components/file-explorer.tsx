@@ -16,6 +16,7 @@ import {
     Palette,
     Globe,
     DownloadIcon,
+    Loader2Icon,
 } from "lucide-react";
 import JSZip from "jszip";
 import { useState, useMemo, useCallback, Fragment, ReactNode } from "react";
@@ -163,15 +164,31 @@ interface FileExplorerProps {
     files: FileCollection;
     activeVersionId?: string;
     versions?: VersionSnapshot[];
+    fragmentId?: string;
+    onSaveFile?: (path: string, content: string) => Promise<{ synced: boolean }>;
 }
 
-export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExplorerProps) => {
+export const FileExplorer = ({
+    files,
+    activeVersionId,
+    versions = [],
+    fragmentId,
+    onSaveFile,
+}: FileExplorerProps) => {
     const [selectedFile, setSelectedFile] = useState<string | null>(() => {
         const fileKeys = Object.keys(files);
         return fileKeys.length > 0 ? fileKeys[0] : null;
     });
     const [copied, setCopied] = useState(false);
-    const [viewMode, setViewMode] = useState<"code" | "diff">("code");
+    const [viewMode, setViewMode] = useState<"code" | "diff" | "edit">("code");
+    const [drafts, setDrafts] = useState<Record<string, string>>({});
+    const [savedOverrides, setSavedOverrides] = useState<Record<string, string>>({});
+    const [isSaving, setIsSaving] = useState(false);
+    const [saveNotice, setSaveNotice] = useState<{
+        key: string;
+        kind: "success" | "error";
+        message: string;
+    } | null>(null);
 
     const comparableVersions = useMemo(
         () => versions.filter((v) => v.id !== activeVersionId),
@@ -196,7 +213,10 @@ export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExpl
     );
 
     const canDiff = comparableVersions.length > 0;
+    const canEdit = Boolean(onSaveFile);
     const isDiffMode = canDiff && viewMode === "diff";
+    const isEditMode = canEdit && viewMode === "edit";
+    const isCodeMode = !isDiffMode && !isEditMode;
 
     const diffStatusByFile = useMemo(() => {
         const map = new Map<string, "added" | "modified" | "deleted">();
@@ -232,6 +252,53 @@ export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExpl
         ? selectedFile
         : Object.keys(visibleFiles)[0] ?? null;
 
+    const draftKey = activeFile ? `${fragmentId ?? ""}::${activeFile}` : "";
+    const savedContent = activeFile
+        ? (savedOverrides[draftKey] ?? files[activeFile] ?? "")
+        : "";
+    const draft = activeFile && draftKey in drafts ? drafts[draftKey] : savedContent;
+    const isDirty = activeFile !== null && draft !== savedContent;
+    const activeSaveNotice =
+        saveNotice && saveNotice.key === draftKey ? saveNotice : null;
+
+    const handleSave = useCallback(async () => {
+        if (!activeFile || !onSaveFile || !isDirty || isSaving) return;
+        setIsSaving(true);
+        setSaveNotice(null);
+        try {
+            const { synced } = await onSaveFile(activeFile, draft);
+            setSavedOverrides((prev) => ({ ...prev, [draftKey]: draft }));
+            setDrafts((prev) => {
+                const next = { ...prev };
+                delete next[draftKey];
+                return next;
+            });
+            setSaveNotice({
+                key: draftKey,
+                kind: "success",
+                message: synced ? "Saved and synced to preview" : "Saved (preview stopped)",
+            });
+        } catch (error) {
+            setSaveNotice({
+                key: draftKey,
+                kind: "error",
+                message: error instanceof Error ? error.message : "Could not save file",
+            });
+        } finally {
+            setIsSaving(false);
+        }
+    }, [activeFile, onSaveFile, isDirty, isSaving, draft, draftKey]);
+
+    const handleDiscardDraft = useCallback(() => {
+        if (!draftKey) return;
+        setDrafts((prev) => {
+            const next = { ...prev };
+            delete next[draftKey];
+            return next;
+        });
+        setSaveNotice(null);
+    }, [draftKey]);
+
     const computedDiff = useMemo(() => {
         if (!isDiffMode || !activeFile || !compareVersion) return [];
         return diffLines(compareVersion.files[activeFile] ?? "", files[activeFile] ?? "");
@@ -258,11 +325,11 @@ export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExpl
 
     const handleCopy = useCallback(async () => {
         if (activeFile && files[activeFile] !== undefined) {
-            await navigator.clipboard.writeText(files[activeFile]);
+            await navigator.clipboard.writeText(isEditMode ? draft : savedContent);
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         }
-    }, [activeFile, files]);
+    }, [activeFile, files, isEditMode, draft, savedContent]);
 
     const handleDownloadAll = useCallback(async () => {
         const zip = new JSZip();
@@ -341,40 +408,40 @@ export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExpl
                                 onNavigate={handleFileSelect}
                             />
                             <div className="flex shrink-0 items-center gap-1.5">
-                                {canDiff && (
-                                    <>
-                                        {isDiffMode && (
-                                            <select
-                                                aria-label="Compare with version"
-                                                value={effectiveCompareId}
-                                                onChange={(e) => setCompareId(e.target.value)}
-                                                className="h-8 max-w-[140px] rounded-full border border-border bg-muted px-2.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                            >
-                                                {comparableVersions.map((v) => (
-                                                    <option key={v.id} value={v.id}>
-                                                        vs {v.label}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        )}
-                                        <div
-                                            role="group"
-                                            aria-label="Code view mode"
-                                            className="inline-flex h-8 items-center rounded-full bg-muted p-0.5"
+                                {isDiffMode && (
+                                    <select
+                                        aria-label="Compare with version"
+                                        value={effectiveCompareId}
+                                        onChange={(e) => setCompareId(e.target.value)}
+                                        className="h-8 max-w-[140px] rounded-full border border-border bg-muted px-2.5 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                    >
+                                        {comparableVersions.map((v) => (
+                                            <option key={v.id} value={v.id}>
+                                                vs {v.label}
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
+                                {(canDiff || canEdit) && (
+                                    <div
+                                        role="group"
+                                        aria-label="Code view mode"
+                                        className="inline-flex h-8 items-center rounded-full bg-muted p-0.5"
+                                    >
+                                        <button
+                                            type="button"
+                                            onClick={() => setViewMode("code")}
+                                            aria-pressed={isCodeMode}
+                                            className={cn(
+                                                "h-7 rounded-full px-2.5 text-xs font-medium transition-colors",
+                                                isCodeMode
+                                                    ? "bg-card text-foreground shadow-[0_1px_3px_rgba(11,27,51,.14)]"
+                                                    : "text-muted-foreground hover:text-foreground",
+                                            )}
                                         >
-                                            <button
-                                                type="button"
-                                                onClick={() => setViewMode("code")}
-                                                aria-pressed={!isDiffMode}
-                                                className={cn(
-                                                    "h-7 rounded-full px-2.5 text-xs font-medium transition-colors",
-                                                    !isDiffMode
-                                                        ? "bg-card text-foreground shadow-[0_1px_3px_rgba(11,27,51,.14)]"
-                                                        : "text-muted-foreground hover:text-foreground",
-                                                )}
-                                            >
-                                                Code
-                                            </button>
+                                            Code
+                                        </button>
+                                        {canDiff && (
                                             <button
                                                 type="button"
                                                 onClick={() => setViewMode("diff")}
@@ -388,8 +455,29 @@ export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExpl
                                             >
                                                 Diff
                                             </button>
-                                        </div>
-                                    </>
+                                        )}
+                                        {canEdit && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setViewMode("edit")}
+                                                aria-pressed={isEditMode}
+                                                className={cn(
+                                                    "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium transition-colors",
+                                                    isEditMode
+                                                        ? "bg-card text-foreground shadow-[0_1px_3px_rgba(11,27,51,.14)]"
+                                                        : "text-muted-foreground hover:text-foreground",
+                                                )}
+                                            >
+                                                Edit
+                                                {isDirty && (
+                                                    <span
+                                                        className="size-1.5 rounded-full bg-foreground"
+                                                        aria-label="Unsaved changes"
+                                                    />
+                                                )}
+                                            </button>
+                                        )}
+                                    </div>
                                 )}
                                 <Hint text="Download all files" side="bottom">
                                     <Button
@@ -421,12 +509,84 @@ export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExpl
                             </div>
                         </div>
                         <div
-                            tabIndex={0}
+                            tabIndex={isEditMode ? undefined : 0}
                             role="region"
-                            aria-label={`${isDiffMode ? "Diff" : "Code"} of ${activeFile}`}
+                            aria-label={`${isDiffMode ? "Diff" : isEditMode ? "Editor" : "Code"} of ${activeFile}`}
                             className="min-h-0 flex-1 overflow-auto bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                         >
-                            {isDiffMode ? (
+                            {isEditMode ? (
+                                <div className="flex h-full flex-col">
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/50 px-3 py-1.5">
+                                        <div className="flex items-center gap-2 text-xs" role="status" aria-live="polite">
+                                            {isDirty ? (
+                                                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                                                    <span className="size-1.5 rounded-full bg-foreground" aria-hidden />
+                                                    Unsaved changes
+                                                </span>
+                                            ) : activeSaveNotice ? (
+                                                <span
+                                                    className={cn(
+                                                        activeSaveNotice.kind === "error"
+                                                            ? "text-destructive"
+                                                            : "text-muted-foreground",
+                                                    )}
+                                                >
+                                                    {activeSaveNotice.message}
+                                                </span>
+                                            ) : (
+                                                <span className="text-muted-foreground">
+                                                    All changes saved
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            {isDirty && (
+                                                <Button
+                                                    type="button"
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={handleDiscardDraft}
+                                                    disabled={isSaving}
+                                                    className="h-7 rounded-full px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                                                >
+                                                    Discard
+                                                </Button>
+                                            )}
+                                            <Button
+                                                type="button"
+                                                size="sm"
+                                                onClick={() => void handleSave()}
+                                                disabled={!isDirty || isSaving}
+                                                className="h-7 gap-1.5 rounded-full px-3 text-xs font-medium"
+                                            >
+                                                {isSaving && (
+                                                    <Loader2Icon className="size-3.5 animate-spin" aria-hidden />
+                                                )}
+                                                {isSaving ? "Saving" : "Save & sync"}
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    <textarea
+                                        value={draft}
+                                        onChange={(e) => {
+                                            const value = e.target.value;
+                                            setDrafts((prev) => ({ ...prev, [draftKey]: value }));
+                                            setSaveNotice(null);
+                                        }}
+                                        onKeyDown={(e) => {
+                                            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+                                                e.preventDefault();
+                                                void handleSave();
+                                            }
+                                        }}
+                                        spellCheck={false}
+                                        autoCapitalize="off"
+                                        autoCorrect="off"
+                                        aria-label={`Edit ${activeFile}`}
+                                        className="min-h-0 flex-1 w-full resize-none bg-card p-4 font-mono text-[13px] leading-6 text-foreground focus:outline-none"
+                                    />
+                                </div>
+                            ) : isDiffMode ? (
                                 <div className="min-w-full font-mono text-[13px] leading-6">
                                     <div className="flex items-center justify-between border-b border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
                                         <span>
@@ -479,7 +639,7 @@ export const FileExplorer = ({ files, activeVersionId, versions = [] }: FileExpl
                                 </div>
                             ) : (
                                 <CodeView
-                                    code={files[activeFile] ?? ""}
+                                    code={savedContent}
                                     lang={getLanguageFromExtension(activeFile)}
                                 />
                             )}

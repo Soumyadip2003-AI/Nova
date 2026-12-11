@@ -14,6 +14,8 @@ model Project {
   updatedAt DateTime  @updatedAt
   userId    String
   model     String    @default("gpt-4o-mini")
+  isPublic  Boolean   @default(false)
+  shareSlug String?   @unique
   messages  Message[]
 }
 
@@ -37,14 +39,15 @@ model Message {
 }
 
 model Fragment {
-  id         String   @id @default(uuid())
-  messageId  String   @unique
-  sandboxUrl String
-  title      String
-  files      Json
-  updatedAt  DateTime @updatedAt
-  createdAt  DateTime @default(now())
-  message    Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  id             String   @id @default(uuid())
+  messageId      String   @unique
+  sandboxUrl     String
+  title          String
+  files          Json
+  dbSnapshotPath String?
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+  message        Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
 }
 
 model Usage {
