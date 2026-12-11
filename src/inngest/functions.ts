@@ -458,15 +458,31 @@ export const codeAgentFunction = inngest.createFunction(
 
       // Run the agent network - this is the long-running operation
       console.log("Starting agent network run with input:", event.data.value.substring(0, 100));
-      let result = await network.run(agentInput);
+      const result = await network.run(agentInput);
 
-      // Self-healing: check the code like a developer would (TypeScript, and
-      // the running app's home page) and hand any problems back to the agent,
-      // up to MAX_REPAIRS times, before the user ever sees the result.
-      const MAX_REPAIRS = 2;
+      // Self-healing: check the code like a developer would (TypeScript, every
+      // static page route, API routes, and headless Chromium) and hand problems
+      // back to a clean repair state, up to MAX_REPAIRS times, before the user
+      // ever sees the result.
+      const MAX_REPAIRS = 3;
       // Problems still present after the last repair; non-empty means the
       // build could not be fixed, and the user is told and refunded.
       let unfixed: string[] = [];
+      let prevSignature = "";
+      let noEditsLastTry = false;
+      const repairNetwork = createNetwork<AgentState>({
+        name: "coding-agent-repair-network",
+        agents: [codeAgent],
+        maxIter: 12,
+        defaultState: createState<AgentState>({
+          summary: "",
+          files: {},
+        }),
+        router: async ({ network: net }) => {
+          if (net.state.data.summary) return;
+          return codeAgent;
+        },
+      });
       // One more check than repairs, so the last repair is verified too.
       // Files Nova wrote in earlier versions of this project are its own code
       // too: a broken file carried over from the last version must be checked
@@ -509,14 +525,47 @@ export const codeAgentFunction = inngest.createFunction(
           await step.run("could-not-fix-done", () => completeCurrentThinkingStep(thinkingMessage.id));
           break;
         }
+        const signature = check.problems.join("\n").slice(0, 1200);
+        const repeatedError = attempt > 1 && signature === prevSignature;
+        prevSignature = signature;
+
         await step.run(`repairing-${attempt}`, () =>
           addThinkingStep(thinkingMessage.id, "Fixing problems",
             [`Found ${check.problems.length} problem${check.problems.length > 1 ? "s" : ""}, fixing (attempt ${attempt} of ${MAX_REPAIRS}):`,
               ...check.problems.slice(0, 5).map((p) => p.slice(0, 200))].join("\n")));
         const brokenFiles = await step.run(`read-broken-files-${attempt}`, () =>
           readSandboxFiles(sandboxId, problemFiles(check.problems, changed)));
-        result.state.data.summary = ""; // lets the router hand control back to the agent
-        result = await network.run(repairPrompt(check.problems, brokenFiles), { state: result.state });
+
+        // Start each repair with a fresh conversation state (no stale turns or
+        // old <task_summary> anchoring the model to broken code) while keeping
+        // the accumulated files map and dependency flag.
+        const filesSnapshotBefore = JSON.stringify(result.state.data.files || {});
+        const depsBefore = !!result.state.data.dependenciesChanged;
+        const freshRepairState = createState<AgentState>({
+          summary: "",
+          files: { ...(result.state.data.files || {}) },
+          dependenciesChanged: depsBefore,
+        });
+        const repaired = await repairNetwork.run(
+          repairPrompt(check.problems, brokenFiles, {
+            projectFiles: changed,
+            repeatedError,
+            noEditsLastTry,
+          }),
+          { state: freshRepairState },
+        );
+        const mergedFiles = {
+          ...(result.state.data.files || {}),
+          ...(repaired.state.data.files || {}),
+        };
+        const depsAfter = depsBefore || !!repaired.state.data.dependenciesChanged;
+        noEditsLastTry =
+          JSON.stringify(mergedFiles) === filesSnapshotBefore && depsAfter === depsBefore;
+        result.state.data.files = mergedFiles;
+        result.state.data.dependenciesChanged = depsAfter;
+        if (repaired.state.data.summary) {
+          result.state.data.summary = repaired.state.data.summary;
+        }
         await step.run(`repaired-${attempt}`, () => completeCurrentThinkingStep(thinkingMessage.id));
       }
 
@@ -567,8 +616,8 @@ export const codeAgentFunction = inngest.createFunction(
           try {
             merged[path] = await sandbox.files.read(path);
           } catch {
-            // Deleted or unreadable in the sandbox: keep the saved text, or drop an empty placeholder.
-            if (!merged[path]) delete merged[path];
+            // Deleted in the sandbox (e.g. removed duplicate lib/db.ts): drop from saved snapshot.
+            delete merged[path];
           }
         }
         return stripEnvFiles(merged);

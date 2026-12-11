@@ -12,17 +12,34 @@ import { DEV_SERVER_LOG, ensureDevServer } from "@/lib/project-files";
 
 export type VerifyResult = { ok: boolean; problems: string[] };
 
-const MAX_REPORT = 3500;
-const ERROR_PAGE = /Failed to compile|Build Error|Unhandled Runtime Error|Module not found|SyntaxError|ReferenceError|TypeError:/;
+const MAX_REPORT = 5000;
+const ERROR_PAGE =
+  /Failed to compile|Build Error|Turbopack Error|Unhandled Runtime Error|Module not found|Can't resolve|Parsing ecmascript source code failed|SyntaxError|ReferenceError|TypeError:|Error: Event handlers cannot be passed|is not a function|Hydration failed|NEXT_HTTP_ERROR_FALLBACK/;
 
-/** tsc output lines (with their indented continuations) that mention a changed file. */
+/** Strip terminal ANSI escape sequences from Next.js/Turbopack logs. */
+export function stripAnsi(text: string): string {
+  return text.replace(/\u001b\[[0-9;]*[a-zA-Z]/g, "");
+}
+
+function isUserOwnedFile(file: string): boolean {
+  const clean = file.replace(/^\.?\//, "");
+  if (clean.startsWith("node_modules/") || clean.includes("/node_modules/")) return false;
+  if (/^(?:src\/)?components\/ui\//.test(clean)) return false;
+  return /^(?:src\/)?(?:app|lib|components)\//.test(clean);
+}
+
+/** tsc output lines (with their indented continuations) that mention a changed or user-owned file. */
 export function typeErrorsFor(tscOutput: string, changed: string[]): string[] {
   const wanted = changed.map((p) => p.replace(/^\.?\//, ""));
   const out: string[] = [];
   let keep = false;
   for (const line of tscOutput.split("\n")) {
-    if (/\(\d+,\d+\): error TS\d+/.test(line)) {
-      keep = wanted.some((f) => line.startsWith(f) || line.includes(`/${f}`));
+    const fileMatch = line.match(/^([\w./@-]+\.(?:tsx?|jsx?))\(\d+,\d+\): error TS\d+/);
+    if (fileMatch) {
+      const file = fileMatch[1].replace(/^\.?\//, "");
+      keep =
+        wanted.some((f) => file === f || file.endsWith(`/${f}`)) ||
+        isUserOwnedFile(file);
       if (keep) out.push(line.trim());
     } else if (keep && /^\s+/.test(line) && line.trim()) {
       out[out.length - 1] += ` ${line.trim()}`;
@@ -32,8 +49,9 @@ export function typeErrorsFor(tscOutput: string, changed: string[]): string[] {
 }
 
 /** The page check: a server error, or a Next.js error page in the HTML. */
-export function pageProblem(status: number, html: string): string | null {
-  if (status === 0) return "The app's home page did not respond.";
+export function pageProblem(status: number, html: string, route = "/"): string | null {
+  const target = route === "/" ? "the app's home page" : `page ${route}`;
+  if (status === 0) return `${target[0].toUpperCase()}${target.slice(1)} did not respond.`;
   // A server render error's message is only in the page's data payload on a
   // 500, where the error-page pattern below finds nothing.
   const rsc = status >= 500 ? renderError(html) : "";
@@ -41,18 +59,23 @@ export function pageProblem(status: number, html: string): string | null {
   // The error page names the file, line and cause; pass that on so a repair
   // knows where to look instead of only "HTTP 500".
   const detail = rsc || (m && m.index !== undefined ? errorDetail(html, m.index) : "");
-  if (status >= 500) return `The app's home page returns HTTP ${status}${detail ? `: ${detail}` : m ? ` (${m[0]})` : ""}.`;
-  return m ? `The app's home page shows an error: ${detail || m[0]}.` : null;
+  const label = `${target[0].toUpperCase()}${target.slice(1)}`;
+  if (status >= 500) return `${label} returns HTTP ${status}${detail ? `: ${detail}` : m ? ` (${m[0]})` : ""}.`;
+  return m ? `${label} shows an error: ${detail || m[0]}.` : null;
 }
 
 /**
- * The message of a server render error from the payload Next.js embeds in the
- * page, e.g. f:E{"digest":"…","name":"Error","message":"Event handlers cannot
- * be passed to Client Component props…"}. Without it a repair was told only
- * "HTTP 500", guessed twice and failed.
+ * The message of a server render or Turbopack error from the payload Next.js
+ * embeds in the page, e.g. f:E{"digest":"…","name":"Error","message":"..."}
+ * (escaped or unescaped). Without it a repair was told only "HTTP 500".
  */
 export function renderError(html: string): string {
-  const m = html.match(/\\"name\\":\\"(\w*Error)\\",\\"message\\":\\"([\s\S]{1,1500}?)\\",\\"/);
+  const cleanHtml = stripAnsi(html);
+  const escaped = cleanHtml.match(/\\"name\\":\\"(\w*Error)\\",\\"message\\":\\"([\s\S]{1,1500}?)\\",\\"/);
+  const plain = !escaped
+    ? cleanHtml.match(/"name"\s*:\s*"(\w*Error)"\s*,\s*"message"\s*:\s*"([\s\S]{1,1500}?)"/)
+    : null;
+  const m = escaped ?? plain;
   if (!m) return "";
   return `${m[1]}: ${m[2]}`
     .replace(/\\+n/g, " ")
@@ -63,20 +86,38 @@ export function renderError(html: string): string {
     .replace(/\^{3,}/g, "")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 500);
+    .slice(0, 600);
 }
 
 /** Readable text around an error found in the page's HTML. */
 function errorDetail(html: string, index: number): string {
-  return html
-    .slice(index, index + 1200)
+  return stripAnsi(html.slice(Math.max(0, index - 120), index + 1400))
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<[^>]+>/g, " ")
     .replace(/\\n/g, " ")
     .replace(/&[a-z]+;/gi, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 400);
+    .slice(0, 500);
+}
+
+/** Extract recent error lines from the Next.js dev server log for 5xx diagnostics. */
+export function extractServerLogErrors(logText: string): string {
+  const lines = stripAnsi(logText)
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0);
+  const errIdx = lines.findLastIndex((l) =>
+    /Error:|TypeError:|ReferenceError:|SyntaxError:|Module not found|Can't resolve|Failed to compile|⨯|Unhandled/i.test(l),
+  );
+  if (errIdx === -1) return "";
+  return lines
+    .slice(Math.max(0, errIdx - 2), Math.min(lines.length, errIdx + 12))
+    .join(" | ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 600);
 }
 
 export async function verifySandbox(sandboxId: string, changed: string[]): Promise<VerifyResult> {
@@ -93,16 +134,30 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
     }
   };
 
+  // Filter out files that were deleted via terminal (e.g. removing a duplicate lib/db.ts)
+  // so stale paths never cause phantom failures on the next repair check.
+  const existingChanged: string[] = [];
+  for (const file of changed) {
+    const clean = file.replace(/^\.?\//, "");
+    try {
+      await sandbox.files.read(clean);
+      existingChanged.push(clean);
+    } catch {
+      // Deleted from sandbox; skip.
+    }
+  }
+  const activeFiles = existingChanged.length ? existingChanged : changed;
+
   const problems: string[] = [];
-  const dupDb = duplicateDbProblem(changed);
+  const dupDb = duplicateDbProblem(activeFiles);
   if (dupDb) problems.push(dupDb);
 
-  const codeFiles = changed.filter((f) => /\.(tsx?|jsx?)$/.test(f));
+  const codeFiles = activeFiles.filter((f) => /\.(tsx?|jsx?)$/.test(f));
   if (codeFiles.length) {
     // The sandbox has 2 GB with ~1.2 GB free beside next dev. The cap keeps a
     // runaway tsc from pushing the dev server out of memory; 320 MB was too
     // little for the template's 53 components (tsc aborted, checking nothing).
-    const tsc = await run("NODE_OPTIONS=--max-old-space-size=768 npx tsc --noEmit --pretty false -p . 2>&1 | head -200", 90_000);
+    const tsc = await run("NODE_OPTIONS=--max-old-space-size=768 npx tsc --noEmit --pretty false -p . 2>&1 | head -300", 90_000);
     problems.push(...typeErrorsFor(tsc, codeFiles).slice(0, 20));
   }
 
@@ -111,30 +166,53 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
   // Budget: this whole check runs in one step, under Vercel's 300s limit.
   const server = await ensureDevServer(sandbox, 40_000);
   if (server === "down") {
-    const log = await run(`tail -c 1500 ${DEV_SERVER_LOG} 2>/dev/null || true`, 10_000);
-    problems.push(`The app's server does not start. Its last output: ${log.replace(/\s+/g, " ").trim().slice(-800) || "(none)"}`);
+    const log = await run(`tail -c 2000 ${DEV_SERVER_LOG} 2>/dev/null || true`, 10_000);
+    problems.push(`The app's server does not start. Its last output: ${stripAnsi(log).replace(/\s+/g, " ").trim().slice(-900) || "(none)"}`);
     return { ok: false, problems };
   }
 
-  // Give the dev server a moment to recompile what was just written.
-  const page = await run(
-    "sleep 2; curl -s -m 40 -o /tmp/nova-page.html -w '%{http_code}' http://localhost:3000 || true; echo; head -c 150000 /tmp/nova-page.html 2>/dev/null",
-    50_000,
-  );
-  const [statusLine = "", ...rest] = page.trimStart().split("\n");
-  const pageIssue = pageProblem(Number(statusLine.trim()) || 0, rest.join("\n"));
-  if (pageIssue) problems.push(pageIssue);
+  let sawServerFailure = false;
+  // Check the home page and every static app/**/page.tsx route the agent wrote.
+  const routes = pageRoutesFor(activeFiles);
+  for (let i = 0; i < routes.length; i++) {
+    if (Date.now() - started > 180_000) break;
+    const route = routes[i];
+    const url = `http://localhost:3000${route === "/" ? "" : route}`;
+    const waitPrefix = i === 0 ? "sleep 2; " : "";
+    const page = await run(
+      `${waitPrefix}curl -s -m 40 -o /tmp/nova-page.html -w '%{http_code}' ${url} || true; echo; head -c 150000 /tmp/nova-page.html 2>/dev/null`,
+      50_000,
+    );
+    const [statusLine = "", ...rest] = page.trimStart().split("\n");
+    const status = Number(statusLine.trim()) || 0;
+    const pageIssue = pageProblem(status, rest.join("\n"), route);
+    if (pageIssue) {
+      if (status === 0 || status >= 500) sawServerFailure = true;
+      problems.push(pageIssue);
+    }
+  }
 
   // Full-stack apps: each API route the agent wrote must answer GET without a
   // server error (405 for POST-only routes is fine).
-  for (const route of apiRoutesFor(changed).slice(0, 4)) {
+  for (const route of apiRoutesFor(activeFiles).slice(0, 4)) {
     // Each route can take 20 seconds; stay inside the step's 300-second limit.
-    if (Date.now() - started > 200_000) break;
+    if (Date.now() - started > 220_000) break;
     const out = await run(`curl -s -m 15 -o /tmp/nova-api.txt -w '%{http_code}' http://localhost:3000${route} || true; echo; head -c 400 /tmp/nova-api.txt 2>/dev/null`, 20_000);
     const [code = "", ...body] = out.trimStart().split("\n");
     const status = Number(code.trim()) || 0;
     if (status === 0 || status >= 500) {
-      problems.push(`GET ${route} ${status ? `returns HTTP ${status}` : "did not respond"}${body.join(" ").trim() ? `: ${body.join(" ").replace(/\s+/g, " ").trim().slice(0, 300)}` : ""}`);
+      sawServerFailure = true;
+      problems.push(`GET ${route} ${status ? `returns HTTP ${status}` : "did not respond"}${body.join(" ").trim() ? `: ${stripAnsi(body.join(" ")).replace(/\s+/g, " ").trim().slice(0, 300)}` : ""}`);
+    }
+  }
+
+  // Attach real server stderr/stack lines when a 5xx happened so the repair agent
+  // never has to guess blindly from a bare "HTTP 500".
+  if (sawServerFailure) {
+    const rawLog = await run(`tail -c 3500 ${DEV_SERVER_LOG} 2>/dev/null || true`, 8_000);
+    const serverTrace = extractServerLogErrors(rawLog);
+    if (serverTrace) {
+      problems.push(`Server log trace: ${serverTrace}`);
     }
   }
 
@@ -245,27 +323,59 @@ export function apiRoutesFor(changed: string[]): string[] {
     .map((p) => `/${p.replace(/\([^)]*\)\//g, "").replace(/\/$/, "")}`);
 }
 
-/** Source files named in tsc problem lines, e.g. "app/layout.tsx(3,1): error ...". */
+/** Source files named in tsc, runtime, API, browser, or duplicate-db problem lines. */
 export function problemFiles(problems: string[], changed: string[] = []): string[] {
-  const files = problems
-    .flatMap((p) => {
-      const tsFile = p.match(/^([\w./@-]+\.(?:tsx?|jsx?))\(\d+,\d+\)/)?.[1];
-      if (tsFile) return [tsFile];
-      // A failing API route: its handler, and the database module it most likely uses.
-      const route = p.match(/^GET (\/api\/[\w/-]+)/)?.[1];
-      if (route) return [`app${route}/route.ts`, "lib/db.ts"];
-      if (!p.startsWith("The browser console") && !p.startsWith("The app's home page")) return [];
-      // A console error rarely names a file outright; its stack may
-      // ("./app/recipe-app.tsx:12:5"). Otherwise send the page files the agent
-      // wrote: without the code in front of it, a repair replies "fixed"
-      // without editing anything.
-      const named = [...p.matchAll(/((?:src\/)?(?:app|components)\/[\w\-./[\]()]+\.[jt]sx)/g)].map((m) => m[1]);
-      const pages = changed
-        .map((f) => f.replace(/^\.?\//, ""))
-        .filter((f) => /^(?:src\/)?(?:app|components)\/.*\.[jt]sx$/.test(f) && !/components\/ui\//.test(f));
-      return [...named, ...pages];
-    });
-  return [...new Set(files)].slice(0, 5);
+  const normalizedChanged = changed.map((f) => f.replace(/^\.?\//, ""));
+  const files = problems.flatMap((p) => {
+    const out: string[] = [];
+
+    // 1. TypeScript error line: "app/layout.tsx(3,1): error ..."
+    const tsFile = p.match(/^([\w./@-]+\.(?:tsx?|jsx?))\(\d+,\d+\)/)?.[1];
+    if (tsFile) out.push(tsFile.replace(/^\.?\//, ""));
+
+    // 2. Duplicate database modules: "Duplicate database modules found (lib/db.ts, src/lib/db.ts)."
+    const dupMatch = p.match(/^Duplicate database modules found \(([^)]+)\)/);
+    if (dupMatch) {
+      out.push(...dupMatch[1].split(",").map((s) => s.trim()).filter(Boolean));
+    }
+
+    // 3. Missing module / package: include package.json so the agent sees installed deps.
+    if (/Module not found|Can't resolve|Cannot find module/i.test(p)) {
+      out.push("package.json");
+    }
+
+    // 4. Failing API route: find matching route file in changed (supports app/ and src/app/) + lib/db.ts.
+    const route = p.match(/^GET (\/api\/[\w/-]+)/)?.[1];
+    if (route) {
+      const matched = normalizedChanged.filter((f) =>
+        new RegExp(`^(?:src/)?app/${route.slice(1).replace(/\//g, "/(?:\\([^)]+\\)/)?")}/route\\.(?:ts|js)$`).test(f),
+      );
+      out.push(...(matched.length ? matched : [`app${route}/route.ts`]), "lib/db.ts");
+    }
+
+    // 5. Any file path mentioned anywhere in the error text (.ts, .tsx, .js, .jsx, .css).
+    const named = [
+      ...p.matchAll(/((?:src\/)?(?:app|components|lib)\/[\w\-./[\]()]+\.(?:tsx?|jsx?|css))/g),
+    ].map((m) => m[1].replace(/^\.?\//, ""));
+    out.push(...named);
+
+    // 6. Page or browser console error: also send user UI page/component files so the
+    // repair agent sees both any named file and the parent page that renders it.
+    if (
+      p.startsWith("The browser console") ||
+      p.startsWith("The app's home page") ||
+      p.startsWith("Page /") ||
+      p.startsWith("Server log trace:")
+    ) {
+      const pages = normalizedChanged.filter(
+        (f) => /^(?:src\/)?(?:app|components)\/.*\.[jt]sx$/.test(f) && !/components\/ui\//.test(f),
+      );
+      out.push(...pages);
+    }
+
+    return out;
+  });
+  return [...new Set(files)].slice(0, 8);
 }
 
 /** Current contents of the given files in the sandbox; unreadable files are skipped. */
@@ -282,22 +392,45 @@ export async function readSandboxFiles(sandboxId: string, paths: string[]): Prom
   return out;
 }
 
+export interface RepairPromptOptions {
+  projectFiles?: string[];
+  repeatedError?: boolean;
+  noEditsLastTry?: boolean;
+}
+
 /**
- * The repair instruction. It carries the current text of each broken file:
- * without it, models replied "fixed" from memory of their earlier answer
- * without editing anything, and the check failed again.
+ * The repair instruction. It carries the current text of each broken file plus
+ * the list of project files so the agent can inspect imports, install missing
+ * packages, or remove duplicates instead of guessing blindly.
  */
-export function repairPrompt(problems: string[], files: Record<string, string> = {}): string {
+export function repairPrompt(
+  problems: string[],
+  files: Record<string, string> = {},
+  options: RepairPromptOptions = {},
+): string {
   const report = problems.join("\n").slice(0, MAX_REPORT);
   const shown = Object.entries(files)
     .map(([path, text]) => `--- ${path} (current contents) ---\n${text}`)
     .join("\n\n");
-  return `Your code was checked before being shown to the user and it is broken. You must fix it now by calling createOrUpdateFiles with the corrected, complete contents of every file listed. Replying without calling createOrUpdateFiles does not fix anything. Do not start or restart the app; it reloads by itself.
+  const fileList = options.projectFiles?.length
+    ? `\nProject files in the sandbox:\n${options.projectFiles.slice(0, 40).map((f) => `- ${f}`).join("\n")}\n`
+    : "";
+  const escalation =
+    options.repeatedError || options.noEditsLastTry
+      ? `\nIMPORTANT: The previous repair attempt ${options.noEditsLastTry ? "did not modify any files" : "produced the exact same error"}. Do NOT repeat the same edit or claim it is fixed without making a real root-cause change. Use readFiles to inspect imported modules and fix the underlying cause.\n`
+      : "";
 
+  return `Your code was checked before being shown to the user and it is broken. You must fix the root cause now by calling createOrUpdateFiles (and/or terminal if you need to install a missing npm package or delete a duplicate file). Replying without actually fixing the files does not fix anything. Do not start or restart the dev server manually; it reloads by itself.
+${escalation}
 Problems found:
 ${report}
-${shown ? `\nThe files as they are right now:\n\n${shown}\n` : ""}
-Common causes: import paths must use plain quotes ("next" or 'next'), never backticks; every JSX tag must be closed; only import components that exist.
+${fileList}${shown ? `\nCurrent contents of relevant files:\n\n${shown}\n` : ""}
+Repair checklist:
+- Missing package ("Module not found" / "Can't resolve"): install it with terminal (\`npm install <pkg> --yes\`) or switch to a package already in package.json.
+- Server/Client boundary ("Event handlers cannot be passed to Client Component props" / hooks in Server Component): add \`"use client";\` at the top of the interactive component.
+- Hydration / invalid HTML nesting (e.g. button inside button, div inside p): fix the JSX element hierarchy.
+- Duplicate database module: keep a single \`lib/db.ts\`, update imports to \`@/lib/db\`, and delete the duplicate file with \`rm <path>\` via terminal.
+- Use plain quotes ("next" or 'next') for imports, close every JSX tag, and only import components that exist.
 
 When everything is fixed, end with the same <task_summary> format as before.`;
 }
