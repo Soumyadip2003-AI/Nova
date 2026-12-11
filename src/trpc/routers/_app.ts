@@ -3,12 +3,14 @@ import { messagesRouter } from '@/modules/messages/server/procedures';
 import { projectsRouter } from '@/modules/projects/server/procedures';
 import { publishRouter } from '@/modules/projects/server/publish-router';
 import { sandboxRouter } from '@/modules/projects/server/sandbox-router';
+import { teamRouter } from '@/modules/projects/server/team-router';
 import { usageRouter } from '@/modules/usage/server/procedures';
 export const appRouter = createTRPCRouter({
   messages:messagesRouter,
   projects:projectsRouter,
   publish: publishRouter,
   sandbox: sandboxRouter,
+  team: teamRouter,
   usage: usageRouter,
 });
 // export type definition of API

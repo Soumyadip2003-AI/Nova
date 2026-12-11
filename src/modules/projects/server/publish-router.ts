@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { prisma } from "@/lib/db";
+import { requireProjectAccess } from "@/lib/project-access";
 import { createTRPCRouter, protectedProcedure } from "@/trpc/init";
 import {
     GITHUB_REPO_NAME_REGEX,
@@ -70,23 +71,11 @@ export const publishRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            const project = await prisma.project.findFirst({
-                where: {
-                    id: input.projectId,
-                    userId: ctx.auth.userId,
-                },
-                select: {
-                    id: true,
-                    name: true,
-                },
-            });
-
-            if (!project) {
-                throw new TRPCError({
-                    code: "NOT_FOUND",
-                    message: "Project not found",
-                });
-            }
+            const { project } = await requireProjectAccess(
+                input.projectId,
+                ctx.auth.userId,
+                "OWNER",
+            );
 
             const fragment = await prisma.fragment.findFirst({
                 where: {
@@ -147,22 +136,11 @@ export const publishRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            const project = await prisma.project.findFirst({
-                where: {
-                    id: input.projectId,
-                    userId: ctx.auth.userId,
-                },
-                select: {
-                    id: true,
-                },
-            });
-
-            if (!project) {
-                throw new TRPCError({
-                    code: "NOT_FOUND",
-                    message: "Project not found",
-                });
-            }
+            const { project } = await requireProjectAccess(
+                input.projectId,
+                ctx.auth.userId,
+                "OWNER",
+            );
 
             const fragment = await prisma.fragment.findFirst({
                 where: {
@@ -211,24 +189,11 @@ export const publishRouter = createTRPCRouter({
             }),
         )
         .mutation(async ({ input, ctx }) => {
-            const project = await prisma.project.findFirst({
-                where: {
-                    id: input.projectId,
-                    userId: ctx.auth.userId,
-                },
-                select: {
-                    id: true,
-                    name: true,
-                    shareSlug: true,
-                },
-            });
-
-            if (!project) {
-                throw new TRPCError({
-                    code: "NOT_FOUND",
-                    message: "Project not found",
-                });
-            }
+            const { project } = await requireProjectAccess(
+                input.projectId,
+                ctx.auth.userId,
+                "OWNER",
+            );
 
             const nextSlug =
                 input.isPublic && !project.shareSlug

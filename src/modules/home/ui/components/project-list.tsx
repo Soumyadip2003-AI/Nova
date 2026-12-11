@@ -18,6 +18,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 
 // Each project gets a stable soft colour tile, from the example gallery palette.
 const TILES = [
@@ -180,23 +181,29 @@ export const ProjectList = () => {
                             >
                                 {project.name || project.messages[0]?.content}
                             </Link>
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Delete project"
-                                className={cn(
-                                    "relative z-10 size-9 shrink-0 rounded-xl text-muted-foreground",
-                                    "hover:bg-destructive-soft hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
-                                )}
-                                onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setDeleteId(project.id);
-                                }}
-                            >
-                                <TrashIcon className="size-4" aria-hidden="true" />
-                            </Button>
+                            {project.isOwner ? (
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon"
+                                    aria-label="Delete project"
+                                    className={cn(
+                                        "relative z-10 size-9 shrink-0 rounded-xl text-muted-foreground",
+                                        "hover:bg-destructive-soft hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
+                                    )}
+                                    onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        setDeleteId(project.id);
+                                    }}
+                                >
+                                    <TrashIcon className="size-4" aria-hidden="true" />
+                                </Button>
+                            ) : (
+                                <Badge variant="secondary" className="relative z-10 shrink-0 rounded-full">
+                                    Shared
+                                </Badge>
+                            )}
                         </div>
 
                         <p className="mt-auto flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
