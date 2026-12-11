@@ -6,6 +6,7 @@ import { getModelInfo, supportsTemperature, type ModelProvider } from "@/lib/mod
 
 import OpenAI from "openai";
 import { prisma } from "@/lib/db";
+import { isEnvFilePath } from "@/lib/env-filter";
 
 // Created on first use, not at import: the constructor throws without an API
 // key, and importing this module at build time must not need it.
@@ -163,8 +164,9 @@ export async function generateChatResponse(
     }
 
     if (context.files && Object.keys(context.files).length > 0) {
-      contextMessage += `\n## Project Files\nThis project contains ${Object.keys(context.files).length} files:\n`;
-      for (const [path, content] of Object.entries(context.files)) {
+      const safeFiles = Object.entries(context.files).filter(([path]) => !isEnvFilePath(path));
+      contextMessage += `\n## Project Files\nThis project contains ${safeFiles.length} files:\n`;
+      for (const [path, content] of safeFiles) {
         contextMessage += `\n### ${path}\n\`\`\`tsx\n${content}\n\`\`\`\n`;
       }
     }
@@ -174,18 +176,13 @@ export async function generateChatResponse(
     }
   }
 
-  // Build messages array
+  // Build messages array (single system prompt works across OpenAI, Anthropic, and Gemini)
+  const systemPrompt = contextMessage
+    ? `${CHAT_SYSTEM_PROMPT}\n\nHere is the current project context:${contextMessage}`
+    : CHAT_SYSTEM_PROMPT;
   const messages: OpenAI.ChatCompletionMessageParam[] = [
-    { role: "system", content: CHAT_SYSTEM_PROMPT },
+    { role: "system", content: systemPrompt },
   ];
-
-  // Add context if available
-  if (contextMessage) {
-    messages.push({
-      role: "system",
-      content: `Here is the current project context:${contextMessage}`,
-    });
-  }
 
   // Add conversation history
   for (const msg of history) {

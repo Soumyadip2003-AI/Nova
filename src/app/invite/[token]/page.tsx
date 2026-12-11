@@ -10,28 +10,41 @@ interface InvitePageProps {
 }
 
 export default async function InvitePage({ params }: InvitePageProps) {
+    const { token } = await params;
     const { userId } = await auth();
     if (!userId) {
-        redirect("/sign-in");
+        redirect(`/sign-in?redirect_url=${encodeURIComponent(`/invite/${token}`)}`);
     }
-
-    const { token } = await params;
 
     const invite = await prisma.projectInvite.findUnique({
         where: { token },
         select: {
             role: true,
+            expiresAt: true,
+            acceptedAt: true,
             project: {
-                select: { name: true },
+                select: { id: true, name: true, userId: true },
             },
         },
     });
 
+    const status = !invite
+        ? "not_found"
+        : invite.project.userId === userId
+          ? "already_owner"
+          : invite.acceptedAt
+            ? "accepted"
+            : invite.expiresAt <= new Date()
+              ? "expired"
+              : "valid";
+
     return (
         <AcceptInviteClient
             token={token}
+            projectId={invite?.project.id ?? null}
             projectName={invite?.project.name ?? null}
             role={invite?.role ?? null}
+            status={status}
         />
     );
 }

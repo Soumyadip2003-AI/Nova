@@ -30,16 +30,19 @@ export async function startPreview(
     if (dbSnapshotPath) {
         await restoreSqliteSnapshot(sandbox, dbSnapshotPath);
     }
+    let injectedEnv = false;
     try {
         const projectEnv = await getProjectEnv(projectId);
         if (Object.keys(projectEnv).length > 0) {
             await sandbox.files.write(".env.local", envFileContent(projectEnv));
+            injectedEnv = true;
         }
     } catch (error) {
         console.error("Failed to inject project environment variables into preview sandbox:", error);
     }
-    // Installing packages can take the dev server down; bring it back.
-    if (files["package.json"]) await ensureDevServer(sandbox, 30_000);
+    // Restart dev server when .env.local was injected (so process.env loads it) or if packages changed.
+    if (injectedEnv) await ensureDevServer(sandbox, 30_000, true);
+    else if (files["package.json"]) await ensureDevServer(sandbox, 30_000);
     return `https://${sandbox.getHost(3000)}`;
 }
 

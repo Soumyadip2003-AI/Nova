@@ -225,10 +225,12 @@ export const codeAgentFunction = inngest.createFunction(
         await writeProjectAssets(sandbox, event.data.projectId);
 
         // Inject per-project secrets into .env.local; never break a build if secrets fail.
+        let injectedEnv = false;
         try {
           const projectEnv = await getProjectEnv(event.data.projectId);
           if (Object.keys(projectEnv).length > 0) {
             await sandbox.files.write(".env.local", envFileContent(projectEnv));
+            injectedEnv = true;
           }
         } catch (error) {
           console.error("Failed to inject project environment variables into sandbox:", error);
@@ -237,7 +239,9 @@ export const codeAgentFunction = inngest.createFunction(
         // A full-stack app saves its package.json; its packages are not in the template.
         if (existingFiles?.["package.json"]) {
           await installDependencies(sandbox, existingFiles);
-          await ensureDevServer(sandbox, 45_000);
+          await ensureDevServer(sandbox, 45_000, injectedEnv);
+        } else if (injectedEnv) {
+          await ensureDevServer(sandbox, 45_000, true);
         }
 
         // Complete immediately after sandbox is created

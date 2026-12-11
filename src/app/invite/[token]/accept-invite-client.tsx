@@ -13,8 +13,10 @@ import { useTRPC } from "@/trpc/client";
 
 interface AcceptInviteClientProps {
     token: string;
+    projectId: string | null;
     projectName: string | null;
     role: "EDITOR" | "VIEWER" | null;
+    status: "valid" | "not_found" | "expired" | "accepted" | "already_owner";
 }
 
 const ROLE_LABEL: Record<"EDITOR" | "VIEWER", string> = {
@@ -22,10 +24,19 @@ const ROLE_LABEL: Record<"EDITOR" | "VIEWER", string> = {
     VIEWER: "Viewer",
 };
 
+const STATUS_MESSAGES: Record<Exclude<AcceptInviteClientProps["status"], "valid">, string> = {
+    not_found: "This invite link is invalid or has been revoked.",
+    expired: "This invite link has expired. Ask the project owner for a new link.",
+    accepted: "This invite link has already been used.",
+    already_owner: "You already own this project.",
+};
+
 export function AcceptInviteClient({
     token,
+    projectId,
     projectName,
     role,
+    status,
 }: AcceptInviteClientProps) {
     const router = useRouter();
     const trpc = useTRPC();
@@ -88,6 +99,15 @@ export function AcceptInviteClient({
                         </p>
                     </div>
 
+                    {status !== "valid" && (
+                        <p
+                            role="alert"
+                            className="mt-4 rounded-xl border border-border bg-muted px-3.5 py-2.5 text-center text-sm text-muted-foreground"
+                        >
+                            {STATUS_MESSAGES[status]}
+                        </p>
+                    )}
+
                     {error && (
                         <p
                             role="alert"
@@ -98,21 +118,27 @@ export function AcceptInviteClient({
                     )}
 
                     <div className="mt-6 flex flex-col gap-2.5">
-                        <Button
-                            type="button"
-                            onClick={handleAccept}
-                            disabled={acceptMutation.isPending}
-                            className="h-10 w-full rounded-full text-sm font-medium"
-                        >
-                            {acceptMutation.isPending ? (
-                                <>
-                                    <Loader2Icon className="size-4 animate-spin" aria-hidden />
-                                    Accepting invite…
-                                </>
-                            ) : (
-                                "Accept invite"
-                            )}
-                        </Button>
+                        {status === "valid" ? (
+                            <Button
+                                type="button"
+                                onClick={handleAccept}
+                                disabled={acceptMutation.isPending}
+                                className="h-10 w-full rounded-full text-sm font-medium"
+                            >
+                                {acceptMutation.isPending ? (
+                                    <>
+                                        <Loader2Icon className="size-4 animate-spin" aria-hidden />
+                                        Accepting invite…
+                                    </>
+                                ) : (
+                                    "Accept invite"
+                                )}
+                            </Button>
+                        ) : status === "already_owner" && projectId ? (
+                            <Button type="button" asChild className="h-10 w-full rounded-full text-sm font-medium">
+                                <Link href={`/projects/${projectId}`}>Open project</Link>
+                            </Button>
+                        ) : null}
 
                         <Button
                             type="button"

@@ -42,6 +42,16 @@ const ROLE_LABELS: Record<ProjectRoleAccess, string> = {
     VIEWER: "Viewer",
 };
 
+function normalizeInviteUrl(rawUrl: string): string {
+    if (typeof window === "undefined") return rawUrl;
+    try {
+        const parsed = new URL(rawUrl);
+        return `${window.location.origin}${parsed.pathname}`;
+    } catch {
+        return rawUrl;
+    }
+}
+
 export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
     const trpc = useTRPC();
     const router = useRouter();
@@ -68,7 +78,7 @@ export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
         trpc.team.invite.mutationOptions({
             onSuccess: (created) => {
                 setInviteEmail("");
-                setLatestInviteUrl(created.url);
+                setLatestInviteUrl(normalizeInviteUrl(created.url));
                 invalidateTeam();
                 toast.success("Invite link created");
             },
@@ -412,7 +422,7 @@ export function ProjectTeamPanel({ projectId, role }: ProjectTeamPanelProps) {
                                                 type="button"
                                                 size="sm"
                                                 variant="outline"
-                                                onClick={() => handleCopy(invite.id, invite.url)}
+                                                onClick={() => handleCopy(invite.id, normalizeInviteUrl(invite.url))}
                                                 className="h-8 gap-1.5 rounded-full px-3 text-xs"
                                             >
                                                 {copiedKey === invite.id ? (
