@@ -539,8 +539,8 @@ export const codeAgentFunction = inngest.createFunction(
         if (check.ok) {
           await step.run(`verified-${attempt}`, () =>
             addThinkingStep(thinkingMessage.id, "Checked", attempt === 1
-              ? "Type check passed and the app loads in a browser without errors."
-              : `Fixed and re-checked: the app now loads without errors (repair ${attempt - 1}).`));
+              ? "Type check, routes, and interactive browser QA passed without errors."
+              : `Fixed and re-checked: interactive QA now passes without errors (repair ${attempt - 1}).`));
           await step.run(`verified-done-${attempt}`, () => completeCurrentThinkingStep(thinkingMessage.id));
           break;
         }

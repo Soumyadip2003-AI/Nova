@@ -1,5 +1,11 @@
 import { getSandbox } from "./utils";
 import { DEV_SERVER_LOG, ensureDevServer } from "@/lib/project-files";
+import {
+  isConsoleNoise,
+  parseQaReport,
+  QA_RUNNER_SCRIPT,
+  type ConsoleEntry,
+} from "./qa-runner-script";
 
 /* Self-healing check: after the agent writes code, Nova verifies it the way a
    developer would before handing it over, and feeds any problems back to the
@@ -219,27 +225,14 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
   return { ok: problems.length === 0, problems };
 }
 
-/* 3. The browser: React reports invalid HTML (a button inside a button) and
-   hydration mismatches only as console errors in the browser, after its
-   JavaScript runs, so the curl check above cannot see them. The sandbox
-   template ships headless Chromium for this (sandbox-templates/nextjs/
-   check-console.mjs). Runs as its own step: verifySandbox can take most of a
-   step's 300 seconds already. Only the home page is loaded. */
+/* 3. The browser: active click-through QA across static routes. Headless
+   Chromium catches hydration mismatches, runtime console errors, broken local
+   assets, interactive click/form failures, POST->reload persistence issues,
+   and mobile horizontal overflow. Uses playwright-core baked into /opt/nova-check
+   in the sandbox template without modifying workspace files. */
 
 const BROWSER_CHECK = "/opt/nova-check/check-console.mjs";
-type ConsoleEntry = { text: string; location?: string };
-
-/** Console entries that are not the app's fault: dev-server chatter, missing icons, other sites' assets. */
-function isConsoleNoise({ text, location = "" }: ConsoleEntry): boolean {
-  if (/\[HMR\]|\[Fast Refresh\]|webpack-hmr|WebSocket connection|Download the React DevTools|favicon/i.test(`${text} ${location}`)) return true;
-  if (/Failed to load resource|net::ERR_/i.test(text)) {
-    // A missing image or a flaky font host is not worth failing a build; the
-    // app's own server answering 5xx (a broken API route) is.
-    const local = !location || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(location);
-    return !local || !/status of 5\d\d/.test(text);
-  }
-  return false;
-}
+const QA_RUNNER_PATH = "/tmp/nova-qa-runner.mjs";
 
 /** Problems from the browser check's output; an empty list when it found nothing or could not run. */
 export function consoleProblems(output: string, route = "/"): string[] {
@@ -292,17 +285,27 @@ export async function browserCheck(sandboxId: string, changed: string[] = []): P
   const sandbox = await getSandbox(sandboxId);
   const routes = pageRoutesFor(changed);
   const allProblems: string[] = [];
+
+  let runnerReady = false;
+  try {
+    await sandbox.files.write(QA_RUNNER_PATH, QA_RUNNER_SCRIPT);
+    runnerReady = true;
+  } catch (e) {
+    console.warn("Could not write QA runner script to sandbox:", e);
+  }
+
   for (const route of routes) {
     // Stay well inside the step's 300s limit across multiple routes.
-    if (allProblems.length >= 4 || Date.now() - started > 150_000) break;
+    if (allProblems.length >= 6 || Date.now() - started > 150_000) break;
     try {
       const url = `http://localhost:3000${route === "/" ? "" : route}`;
-      const r = await sandbox.commands.run(
-        `test -f ${BROWSER_CHECK} || { echo '{"skipped":"no browser in this sandbox"}'; exit 0; }; timeout 45 node ${BROWSER_CHECK} ${url} 2>&1 | tail -c 20000`,
-        { timeoutMs: 60_000 },
-      );
-      const problems = consoleProblems(r.stdout, route);
-      if (!problems.length && !r.stdout.trim().startsWith("[")) {
+      const qaCmd = runnerReady
+        ? `if [ -d /opt/nova-check/node_modules/playwright-core ]; then timeout 45 env NODE_PATH=/opt/nova-check/node_modules PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright node ${QA_RUNNER_PATH} '${url}' 2>&1 | tail -c 20000; elif [ -f ${BROWSER_CHECK} ]; then timeout 45 node ${BROWSER_CHECK} '${url}' 2>&1 | tail -c 20000; else echo '{"skipped":"no browser in this sandbox"}'; fi`
+        : `test -f ${BROWSER_CHECK} || { echo '{"skipped":"no browser in this sandbox"}'; exit 0; }; timeout 45 node ${BROWSER_CHECK} '${url}' 2>&1 | tail -c 20000`;
+      const r = await sandbox.commands.run(qaCmd, { timeoutMs: 60_000 });
+      const problems = parseQaReport(r.stdout, route);
+      const lastJson = r.stdout.trim().split("\n").reverse().find((l) => /^[[{]/.test(l.trim()));
+      if (!problems.length && (!lastJson || /"skipped"\s*:/.test(lastJson))) {
         console.warn(`Browser check skipped for ${route}:`, r.stdout.slice(-300));
         // If Chromium itself isn't available in this sandbox, don't retry other routes.
         if (r.stdout.includes("no browser in this sandbox") || r.stdout.includes("browser did not start")) break;
@@ -312,7 +315,7 @@ export async function browserCheck(sandboxId: string, changed: string[] = []): P
       console.warn(`Browser check could not run for ${route}:`, e);
     }
   }
-  return allProblems.slice(0, 4);
+  return [...new Set(allProblems)].slice(0, 6);
 }
 
 /** URL paths of the static API routes among the changed files (dynamic [id] routes are skipped). */
@@ -344,12 +347,22 @@ export function problemFiles(problems: string[], changed: string[] = []): string
       out.push("package.json");
     }
 
-    // 4. Failing API route: find matching route file in changed (supports app/ and src/app/) + lib/db.ts.
-    const route = p.match(/^GET (\/api\/[\w/-]+)/)?.[1];
+    // 4. Failing API route: match GET/POST/PUT/PATCH/DELETE /api/... anywhere in a check or QA line.
+    const route = p.match(/\b(?:GET|POST|PUT|PATCH|DELETE)\s+(\/api\/[\w/-]+)/)?.[1];
     if (route) {
-      const matched = normalizedChanged.filter((f) =>
-        new RegExp(`^(?:src/)?app/${route.slice(1).replace(/\//g, "/(?:\\([^)]+\\)/)?")}/route\\.(?:ts|js)$`).test(f),
+      const exactRe = new RegExp(
+        `^(?:src/)?app/${route.slice(1).replace(/\//g, "/(?:\\([^)]+\\)/)?")}/route\\.(?:ts|js)$`,
       );
+      let matched = normalizedChanged.filter((f) => exactRe.test(f));
+      if (!matched.length) {
+        const parts = route.slice(1).split("/");
+        const dynRe = new RegExp(
+          `^(?:src/)?app/${parts
+            .map((seg) => `(?:\\([^)]+\\)/)?(?:${seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|\\[[^/]+\\])`)
+            .join("/")}/route\\.(?:ts|js)$`,
+        );
+        matched = normalizedChanged.filter((f) => dynRe.test(f));
+      }
       out.push(...(matched.length ? matched : [`app${route}/route.ts`]), "lib/db.ts");
     }
 
@@ -359,13 +372,15 @@ export function problemFiles(problems: string[], changed: string[] = []): string
     ].map((m) => m[1].replace(/^\.?\//, ""));
     out.push(...named);
 
-    // 6. Page or browser console error: also send user UI page/component files so the
-    // repair agent sees both any named file and the parent page that renders it.
+    // 6. Page, browser console, or interactive QA error: also send user UI page/component files
+    // so the repair agent sees both any named file and the parent page that renders it.
     if (
       p.startsWith("The browser console") ||
       p.startsWith("The app's home page") ||
       p.startsWith("Page /") ||
-      p.startsWith("Server log trace:")
+      p.startsWith("Server log trace:") ||
+      /^\[QA (?:console|form_submit|interaction|broken_image|layout_overflow)\b/i.test(p) ||
+      /\b(?:form_submit|interaction|broken_image|layout_overflow)\b/i.test(p)
     ) {
       const pages = normalizedChanged.filter(
         (f) => /^(?:src\/)?(?:app|components)\/.*\.[jt]sx$/.test(f) && !/components\/ui\//.test(f),
@@ -430,6 +445,8 @@ Repair checklist:
 - Server/Client boundary ("Event handlers cannot be passed to Client Component props" / hooks in Server Component): add \`"use client";\` at the top of the interactive component.
 - Hydration / invalid HTML nesting (e.g. button inside button, div inside p): fix the JSX element hierarchy.
 - Duplicate database module: keep a single \`lib/db.ts\`, update imports to \`@/lib/db\`, and delete the duplicate file with \`rm <path>\` via terminal.
+- Broken local image (\`broken_image\`): make sure the referenced image exists under \`public/\` (or \`/uploads/...\`) with an exact matching filename, or replace broken local \`<img>\` paths with valid assets / inline SVG.
+- Mobile horizontal overflow (\`layout_overflow\` on 390px viewport): add \`overflow-x-hidden\` on outer containers, \`min-w-0\` on flex/grid children, and \`flex-wrap\` or responsive widths on wide rows/tables.
 - Use plain quotes ("next" or 'next') for imports, close every JSX tag, and only import components that exist.
 
 When everything is fixed, end with the same <task_summary> format as before.`;
