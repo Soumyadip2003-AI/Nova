@@ -17,4 +17,4 @@ function ping_server() {
 }
 
 ping_server &
-cd /home/user && npx next dev --turbopack
+cd /home/user && npx next dev --turbopack -p 3000 2>&1 | tee -a /tmp/next-dev.log
