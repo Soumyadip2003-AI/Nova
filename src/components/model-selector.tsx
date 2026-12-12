@@ -35,6 +35,7 @@ import {
   type ModelProvider,
 } from "@/lib/models";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { useTRPC } from "@/trpc/client";
 
 interface Props {
@@ -126,6 +127,7 @@ export const ModelSelector = ({
 }: Props) => {
   const trpc = useTRPC();
   const { isSignedIn } = useAuth();
+  const isMobile = useIsMobile();
   const [storedEffort, setStoredEffort] = useEffort();
   const activeEffort = controlledEffort ?? storedEffort;
   const setEffort = onEffortChange ?? setStoredEffort;
@@ -245,6 +247,55 @@ export const ModelSelector = ({
             const locked = !isPro && model.tier === "pro";
 
             if (supportsEffort(model.id) && !locked) {
+              if (isMobile) {
+                return (
+                  <div key={model.id} className="space-y-1">
+                    <DropdownMenuItem
+                      onSelect={(e) => {
+                        if (!isActive) e.preventDefault();
+                        onChange(model.id);
+                      }}
+                      className={cn(
+                        "cursor-pointer justify-between gap-2 rounded-xl px-2.5 py-2 text-[13.5px]",
+                        isActive && "bg-muted/70"
+                      )}
+                    >
+                      {renderRowBody(model, isActive, false)}
+                      {isActive && (
+                        <CheckIcon className="size-4 shrink-0 text-foreground" aria-hidden="true" />
+                      )}
+                    </DropdownMenuItem>
+                    {isActive && (
+                      <div
+                        role="group"
+                        aria-label={`${model.name} thinking effort`}
+                        className="flex flex-wrap items-center gap-1 px-2.5 pb-1.5"
+                      >
+                        {EFFORTS.map((level) => {
+                          const selected = activeEffort === level;
+                          return (
+                            <button
+                              key={level}
+                              type="button"
+                              onClick={() => setEffort(level)}
+                              aria-pressed={selected}
+                              className={cn(
+                                "h-7 rounded-full px-2.5 text-xs font-medium transition-colors",
+                                selected
+                                  ? "bg-primary text-primary-foreground"
+                                  : "bg-muted text-muted-foreground hover:text-foreground"
+                              )}
+                            >
+                              {EFFORT_LABELS[level]}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
               return (
                 <DropdownMenuSub key={model.id}>
                   <DropdownMenuSubTrigger
