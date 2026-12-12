@@ -16,9 +16,14 @@ interface Props{
 export const Usage = ({ points, msBeforeNext, plan = "FREE", totalCredits }: Props) => {
     const isOutOfCredits = points <= 0;
     const isPro = plan === "PRO";
+    const total = totalCredits ?? (isPro ? 100 : 5);
+    const isLow = points <= Math.max(2, Math.floor(total * 0.2));
 
     // Calculate the reset date - update when msBeforeNext changes
     const resetDate = useMemo(() => new Date(Date.now() + msBeforeNext), [msBeforeNext]);
+
+    // Keep the chat composer calm when plenty of credits remain; full breakdown lives in Model -> View Usage.
+    if (!isOutOfCredits && !isLow) return null;
 
     // Show the reset as a date: a live seconds counter is noise, and a rounded
     // duration ("2 months") was misleading.
