@@ -1,6 +1,6 @@
 # Nova
 
-Describe an app in plain words. Nova's AI agent writes the code, runs it in a cloud sandbox, checks it, fixes what is broken and shows you a live preview.
+Describe an app in plain words. Nova's multi-agent pipeline writes the code, runs it in an isolated cloud sandbox, checks it with TypeScript and Playwright, repairs what breaks, and shows you a live preview.
 
 **Live:** https://nova-five-black.vercel.app
 
@@ -8,75 +8,67 @@ Describe an app in plain words. Nova's AI agent writes the code, runs it in a cl
 
 ## What it does
 
-- **Build from a prompt.** The agent writes a Next.js app inside an isolated E2B sandbox.
-- **Full-stack apps.** When an app needs to keep data, the agent adds API routes, server actions and a SQLite database with a schema and seed data, plus email and password sign-in when the app needs accounts. The self-check calls each API route.
-- **Design references.** Attach screenshots, screen recordings (sampled into frames in the browser), PDFs, text or code files and links. A vision model turns them into a design brief the build follows, and uploaded images are copied into the app. Files are kept in private Vercel Blob storage.
-- **Self-check and repair.** After writing, Nova runs TypeScript and loads the app's home page. Any error goes back to the agent to fix before you see the result.
-- **Real thinking log.** Each step the agent takes is shown as it happens, collapsed to two lines with a toggle.
-- **Live preview, code and versions.** Every change is saved as a version you can open again.
-- **Chat.** Ask questions about your app without spending a build credit.
-- **Models.** Free: GPT-6 Luna, GPT-4o Mini. Pro adds GPT-4o, GPT-4 Turbo, GPT-6.1 Terra, GPT-5.1, GPT-6.2 Sol and GPT-6.2 Astra. Sol and Astra have an effort setting (Low to Extra high).
-- **Credits.** Free: 5 builds a month. Pro: 100 builds a month. A build that fails is refunded.
+- **Multi-agent builds.** New apps run through a 3-stage Architect → Backend → Frontend pipeline (with a fast path for small follow-up edits) inside an isolated E2B sandbox.
+- **4-stage self-check and auto-repair.** Every build runs `tsc --noEmit`, multi-route HTTP checks, API route checks, and active Playwright click-through QA (exercising interactive controls and catching console/hydration errors) with up to 2 self-healing rounds before previewing.
+- **Full-stack & managed databases.** Ships apps with API routes and SQLite out of the box, plus 1-click Neon Postgres provisioning, BYO Supabase connection, built-in auth blueprints, and AES-256-GCM encrypted per-project secrets.
+- **Remote MCP servers & reusable skills.** Connect remote HTTPS MCP servers (`@modelcontextprotocol/sdk`) with DNS/IPv4/IPv6 SSRF protection and toggle reusable `SKILL.md` playbooks from the composer (`+` menu or `/` slash commands).
+- **Two-way GitHub sync & Vercel deploy.** Push incremental commits to GitHub, pull remote edits back into a Nova version, and continuously re-deploy to Vercel with custom domain support.
+- **Workspace tools.** Responsive preview switcher, click-to-edit visual element picker, inline live-synced code editor, version diffs and restore/fork, live dev-server logs, shared team workspaces, and read-only `/share/[slug]` demos.
+- **Design references & presets.** Attach screenshots, screen recordings, PDFs, code files, and links, or pick from 6 curated design presets.
+- **Multi-provider models & calm usage.** Unified model and reasoning-effort picker across OpenAI, Anthropic Claude, and Google Gemini, with a calm usage modal (5 free builds/month, 100 on Pro; failed builds are refunded).
 
 ## How a build works
 
 ```mermaid
 flowchart LR
-    U([You type an idea]) --> C{Credit left?}
+    U([Prompt + Skills / MCP]) --> C{Credit left?}
     C -- no --> P[Upgrade prompt]
     C -- yes --> E[Inngest event]
-    E --> A[AI agent]
-    A <-- "terminal, readFiles,<br/>createOrUpdateFiles" --> S[(E2B sandbox<br/>Next.js app)]
-    A --> V{Self-check:<br/>tsc + page load}
+    E --> A[Multi-agent pipeline<br/>Architect → Backend → Frontend]
+    A <-- "terminal, files,<br/>SSRF-safe MCP tools" --> S[(E2B sandbox<br/>Next.js app)]
+    A --> V{4-stage self-check:<br/>tsc + routes + APIs + Playwright QA}
     V -- problems --> R[Repair round<br/>up to 2] --> A
-    V -- passes --> L[Save version<br/>and live preview]
-    R -. still broken .-> F[Show what is left<br/>and refund the credit]
+    V -- passes --> L[Save snapshot<br/>and live preview]
+    R -. still broken .-> F[Report diagnostics<br/>and refund credit]
 ```
 
-Every step the agent takes is written to the thinking log, so you watch the real work, not a spinner.
+Every step the agent takes streams to the thinking log so you watch real progress, not a spinner.
 
 ## Architecture
 
 ```mermaid
 flowchart TB
     subgraph Browser
-        UI[Next.js UI<br/>chat, thinking log,<br/>preview, code]
+        UI[Next.js 15 / React 19 UI<br/>chat, slash commands, preview, inline code]
     end
     subgraph Vercel
-        API[tRPC API]
-        PX[OpenAI proxy<br/>/api/ai/openai]
-        IN[Inngest functions]
+        API[tRPC v11 API]
+        PX[Model proxy<br/>/api/ai/openai]
+        IN[Inngest workflows]
     end
     UI -- tRPC --> API
-    API -- auth, plans --> CL[Clerk]
-    API -- projects, messages,<br/>credits --> DB[(Neon Postgres<br/>via Prisma)]
+    API -- auth, billing --> CL[Clerk]
+    API -- projects, versions,<br/>skills, encrypted secrets --> DB[(Neon Postgres<br/>via Prisma)]
     API -- build event --> IN
-    IN -- agent calls --> PX --> OA[OpenAI]
-    IN -- run code --> SB[(E2B sandbox)]
-    IN -- thinking steps,<br/>result --> DB
+    IN -- OpenAI / Claude / Gemini --> PX
+    IN -- SSRF-checked HTTPS --> MCP[Remote MCP Servers]
+    IN -- execute + Playwright QA --> SB[(E2B sandbox)]
+    IN -- thinking steps, result --> DB
     UI -- live preview iframe --> SB
-    CL -- user webhooks --> API
+    API -- sync / deploy --> GH[GitHub & Vercel APIs]
 ```
 
 ### Model routing
 
-GPT-6.2 Sol and Astra only accept tools together with a reasoning effort on OpenAI's Responses API. The agent library speaks Chat Completions, so Nova's proxy translates those calls both ways. Other models pass straight through.
-
-```mermaid
-flowchart LR
-    AG[Agent<br/>Chat Completions] --> PX{Effort set?}
-    PX -- "no (GPT-4o, GPT-5.1, Luna...)" --> CC["/v1/chat/completions"]
-    PX -- "yes (Sol, Astra)" --> TR[Translate request] --> RS["/v1/responses"] --> TB[Translate reply back] --> AG
-    CC --> AG
-```
+Models that combine tools with reasoning effort (e.g. GPT-6.2 Sol/Astra) require OpenAI's Responses API, while AgentKit speaks Chat Completions. Nova's proxy translates requests and responses transparently in both directions while routing Anthropic and Gemini providers cleanly when configured.
 
 ## Stack
 
-Next.js 15 (App Router), React 19, Tailwind CSS 4, tRPC, TanStack Query, Prisma on Neon Postgres, Clerk (auth and billing), Inngest with Agent Kit (background agent), E2B (sandboxes), OpenAI.
+Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS 4, tRPC v11, TanStack Query, Prisma on Neon Postgres, Clerk, Inngest + AgentKit, E2B Sandboxes, Playwright, `@modelcontextprotocol/sdk`, Vercel Blob, OpenAI / Anthropic / Google Gemini.
 
 ## Run it locally
 
-Requires Node.js 20 or later and accounts for Clerk, Neon (or any Postgres), Inngest, E2B and OpenAI.
+Requires Node.js 20+ and accounts for Clerk, Neon (or any Postgres), Inngest, E2B, and OpenAI (Anthropic and Gemini keys are optional).
 
 1. Install:
    ```bash
@@ -84,10 +76,11 @@ Requires Node.js 20 or later and accounts for Clerk, Neon (or any Postgres), Inn
    cd Nova
    npm install
    ```
-2. Set these environment variables (for example in `.env.local`):
-   ```
+2. Configure environment variables in `.env.local`:
+   ```bash
    DATABASE_URL
    OPENAI_API_KEY
+   NOVA_ENV_ENCRYPTION_KEY   # openssl rand -base64 32
    E2B_API_KEY
    E2B_TEMPLATE_ID
    NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
@@ -99,29 +92,30 @@ Requires Node.js 20 or later and accounts for Clerk, Neon (or any Postgres), Inn
    INNGEST_EVENT_KEY
    INNGEST_SIGNING_KEY
    NEXT_PUBLIC_APP_URL=http://localhost:3000
+   # Optional: ANTHROPIC_API_KEY, GEMINI_API_KEY, BLOB_READ_WRITE_TOKEN, NEON_API_KEY
    ```
-3. Create the database tables:
+3. Run database migrations:
    ```bash
    npx prisma migrate deploy
    ```
-4. Start the app and, in a second terminal, the Inngest dev server:
+4. Start Next.js and the Inngest dev server:
    ```bash
    npm run dev
    npx inngest-cli@latest dev
    ```
 
-The sandbox image lives in `sandbox-templates/nextjs`. Build it with the E2B CLI and put its ID in `E2B_TEMPLATE_ID`.
+The sandbox template lives in `sandbox-templates/nextjs`. Build it with the E2B CLI and set its ID in `E2B_TEMPLATE_ID`.
 
 ## Checks
 
 ```bash
-npm test   # lint and typecheck
+npm test      # ESLint + TypeScript typecheck
 npm run build
 ```
 
 ## Contact
 
-Nova is run by Soumyadip Sarkar, India. Email soumyadip.0202@gmail.com or open an issue at https://github.com/Soumyadip2003-AI/Nova/issues.
+Built by Soumyadip Sarkar. Email soumyadip.0202@gmail.com or open an issue at https://github.com/Soumyadip2003-AI/Nova/issues.
 
 ## License
 
