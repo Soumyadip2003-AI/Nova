@@ -84,10 +84,12 @@ export function SkillsPicker({
       </PopoverTrigger>
 
       <PopoverContent
+        side="bottom"
         align="start"
+        collisionPadding={16}
         className="w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-border p-3"
       >
-        <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-0.5">
+        <div className="max-h-[min(420px,calc(var(--radix-popover-content-available-height)-24px))] space-y-3 overflow-y-auto pr-0.5">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-semibold text-foreground">
               Skills & MCP extensions
