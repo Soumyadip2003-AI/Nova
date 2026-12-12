@@ -244,7 +244,7 @@ export const ProjectHeader = ({ projectId }: Props) => {
                         <span className="flex flex-col">
                             <span className="font-medium">Project settings</span>
                             <span className="text-xs text-muted-foreground">
-                                {project.role === "OWNER" ? "Team, backend & secrets" : "Team members"}
+                                {project.role === "OWNER" ? "Team, backend, skills & secrets" : "Team members"}
                             </span>
                         </span>
                     </DropdownMenuItem>

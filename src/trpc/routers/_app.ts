@@ -1,6 +1,7 @@
 import {  createTRPCRouter } from '../init';
 import { backendRouter } from '@/modules/projects/server/backend-router';
 import { envRouter } from '@/modules/projects/server/env-router';
+import { extensionsRouter } from '@/modules/projects/server/extensions-router';
 import { messagesRouter } from '@/modules/messages/server/procedures';
 import { modelsRouter } from '@/modules/models/server/procedures';
 import { projectsRouter } from '@/modules/projects/server/procedures';
@@ -11,6 +12,7 @@ import { usageRouter } from '@/modules/usage/server/procedures';
 export const appRouter = createTRPCRouter({
   backend: backendRouter,
   env: envRouter,
+  extensions: extensionsRouter,
   messages:messagesRouter,
   models: modelsRouter,
   projects:projectsRouter,

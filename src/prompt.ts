@@ -163,6 +163,7 @@ const MODERN_UI_TASTE_RULES = `Modern React 19 / Next.js 15 & Responsive UI Rule
 export type BuildSystemPromptOptions = {
   designPreset?: string | null;
   backendBlueprint?: string | null;
+  skillsPrompt?: string | null;
 };
 
 export function buildSystemPrompt(options?: BuildSystemPromptOptions): string {
@@ -175,6 +176,11 @@ export function buildSystemPrompt(options?: BuildSystemPromptOptions): string {
   const blueprint = options?.backendBlueprint?.trim();
   if (blueprint) {
     sections.push(blueprint);
+  }
+
+  const skills = options?.skillsPrompt?.trim();
+  if (skills) {
+    sections.push(skills);
   }
 
   return sections.join("\n\n");

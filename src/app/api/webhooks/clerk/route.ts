@@ -60,6 +60,8 @@ export async function POST(request: NextRequest) {
         prisma.projectMember.deleteMany({ where: { userId: deletedId } }),
         prisma.projectInvite.deleteMany({ where: { invitedBy: deletedId } }),
         prisma.project.deleteMany({ where: { userId: deletedId } }),
+        prisma.userSkill.deleteMany({ where: { userId: deletedId } }),
+        prisma.userMcpServer.deleteMany({ where: { userId: deletedId } }),
         prisma.usage.deleteMany({ where: { key: deletedId } }),
       ]);
       // Uploaded design references, including ones never sent.

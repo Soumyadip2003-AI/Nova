@@ -29,6 +29,8 @@ model Project {
   backendMode         BackendMode     @default(SQLITE)
   managedDbRef        String?
   authEnabled         Boolean         @default(false)
+  enabledSkills       String[]        @default([])
+  enabledMcpIds       String[]        @default([])
   messages            Message[]
   members             ProjectMember[]
   invites             ProjectInvite[]
@@ -99,6 +101,41 @@ enum BackendMode {
   SQLITE
   NEON_POSTGRES
   SUPABASE
+}
+
+enum McpTransport {
+  STREAMABLE_HTTP
+  SSE
+}
+
+model UserSkill {
+  id          String   @id @default(uuid())
+  userId      String
+  slug        String
+  name        String
+  description String
+  content     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, slug])
+  @@index([userId])
+}
+
+model UserMcpServer {
+  id            String       @id @default(uuid())
+  userId        String
+  name          String
+  url           String
+  transport     McpTransport @default(STREAMABLE_HTTP)
+  authHeaderEnc String?
+  toolCount     Int          @default(0)
+  cachedTools   Json?
+  lastTestedAt  DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  @@index([userId])
 }
 
 model ProjectMember {
