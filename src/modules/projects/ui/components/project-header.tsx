@@ -18,11 +18,9 @@ import {
     CopyPlusIcon,
     CheckIcon,
     XIcon,
-    SettingsIcon,
 } from "lucide-react";
 import { useTRPC } from "@/trpc/client";
 import { ModelSelector } from "@/components/model-selector";
-import { ProjectSettingsDialog } from "./project-settings-dialog";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -52,7 +50,6 @@ export const ProjectHeader = ({ projectId }: Props) => {
     );
     const { setTheme, theme } = useTheme();
     const [isRenaming, setIsRenaming] = useState(false);
-    const [settingsOpen, setSettingsOpen] = useState(false);
     const [draftName, setDraftName] = useState(project.name);
     const renameInputRef = useRef<HTMLInputElement>(null);
     const canEdit = project.role === "OWNER" || project.role === "EDITOR";
@@ -234,21 +231,6 @@ export const ProjectHeader = ({ projectId }: Props) => {
                         </>
                     )}
 
-                    <DropdownMenuItem
-                        className="cursor-pointer gap-3 rounded-xl py-2"
-                        onSelect={() => setSettingsOpen(true)}
-                    >
-                        <span className={iconTile}>
-                            <SettingsIcon className="size-4" aria-hidden />
-                        </span>
-                        <span className="flex flex-col">
-                            <span className="font-medium">Project settings</span>
-                            <span className="text-xs text-muted-foreground">
-                                {project.role === "OWNER" ? "Team, backend, skills & secrets" : "Team members"}
-                            </span>
-                        </span>
-                    </DropdownMenuItem>
-
                     <DropdownMenuSeparator />
 
                     <DropdownMenuSub>
@@ -314,14 +296,6 @@ export const ProjectHeader = ({ projectId }: Props) => {
                     disabled={updateModel.isPending || !canEdit}
                 />
             </div>
-
-            <ProjectSettingsDialog
-                projectId={project.id}
-                projectName={project.name}
-                role={project.role}
-                open={settingsOpen}
-                onOpenChange={setSettingsOpen}
-            />
         </div>
     );
 };
