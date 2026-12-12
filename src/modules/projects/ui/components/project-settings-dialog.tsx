@@ -48,7 +48,7 @@ export function ProjectSettingsDialog({
                 </DialogHeader>
 
                 {isOwner ? (
-                    <Tabs defaultValue="team" className="mt-2 space-y-4">
+                    <Tabs defaultValue="team" className="mt-2 min-w-0 space-y-4">
                         <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-2xl bg-muted p-1 sm:grid-cols-4 sm:rounded-full">
                             <TabsTrigger value="team" className={tabTriggerClass}>
                                 <UsersIcon className="size-3.5" aria-hidden />
@@ -68,19 +68,19 @@ export function ProjectSettingsDialog({
                             </TabsTrigger>
                         </TabsList>
 
-                        <TabsContent value="team" className="m-0">
+                        <TabsContent value="team" className="m-0 min-w-0">
                             <ProjectTeamPanel projectId={projectId} role={role} />
                         </TabsContent>
 
-                        <TabsContent value="backend" className="m-0">
+                        <TabsContent value="backend" className="m-0 min-w-0">
                             <ProjectBackendPanel projectId={projectId} />
                         </TabsContent>
 
-                        <TabsContent value="secrets" className="m-0">
+                        <TabsContent value="secrets" className="m-0 min-w-0">
                             <ProjectSecretsPanel projectId={projectId} />
                         </TabsContent>
 
-                        <TabsContent value="extensions" className="m-0">
+                        <TabsContent value="extensions" className="m-0 min-w-0">
                             <ProjectExtensionsPanel projectId={projectId} />
                         </TabsContent>
                     </Tabs>

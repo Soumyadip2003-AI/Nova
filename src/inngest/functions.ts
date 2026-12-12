@@ -26,7 +26,7 @@ const shortCommand = (cmd: string) => {
 import { buildSystemPrompt, RESPONSE_PROMPT, FRAGMENT_TITLE_PROMPT } from '@/prompt';
 import { getBackendBlueprint } from '@/lib/backend-blueprints';
 import { isDesignPresetId } from '@/lib/design-presets';
-import { resolveProjectMcpServers, resolveProjectSkills } from '@/lib/mcp-client';
+import { resolveProjectMcpTools, resolveProjectSkills } from '@/lib/mcp-client';
 import { formatActiveSkillsPrompt } from '@/lib/skills-catalog';
 import { prisma } from '@/lib/db';
 import {
@@ -487,17 +487,20 @@ export const codeAgentFunction = inngest.createFunction(
         );
       });
 
-      // Resolve MCP servers outside step.run so decrypted auth headers are never persisted in Inngest step state.
-      let resolvedMcp: Awaited<ReturnType<typeof resolveProjectMcpServers>> = [];
+      // Resolve MCP clients outside step.run so decrypted auth headers are never persisted in Inngest step state.
+      let mcpBundle: Awaited<ReturnType<typeof resolveProjectMcpTools>> = {
+        tools: [],
+        connectedNames: [],
+        cleanup: async () => {},
+      };
       if (projectMeta.userId && projectMeta.enabledMcpIds.length > 0) {
         try {
-          resolvedMcp = await resolveProjectMcpServers(
+          mcpBundle = await resolveProjectMcpTools(
             projectMeta.userId,
             projectMeta.enabledMcpIds,
           );
         } catch (error) {
-          console.error("Failed to resolve project MCP servers:", error);
-          resolvedMcp = [];
+          console.error("Failed to resolve project MCP tools:", error);
         }
       }
 
@@ -510,7 +513,7 @@ export const codeAgentFunction = inngest.createFunction(
           createOrUpdateFiles: createOrUpdateFilesTool,
           readFiles: readFilesTool,
         },
-        mcpServers: resolvedMcp.map((entry) => entry.server),
+        extraTools: mcpBundle.tools,
         fastPath,
         onThought: async (line) => {
           await step.run("think", () => appendThinkingLog(thinkingMessage.id, line)).catch(() => {});
@@ -529,52 +532,43 @@ export const codeAgentFunction = inngest.createFunction(
         },
       });
 
-      // Add thinking step before agent starts - different messaging for reasoning models
-      await step.run("start-generation", async () => {
-        const { getModelInfo, supportsEffort, EFFORT_LABELS, DEFAULT_EFFORT } = await import("@/lib/models");
-        const modelInfo = getModelInfo(selectedModel);
-        const effortLabel = EFFORT_LABELS[event.data.effort as keyof typeof EFFORT_LABELS] ?? EFFORT_LABELS[DEFAULT_EFFORT];
-        const modelName = (modelInfo?.name || selectedModel) +
-          (supportsEffort(selectedModel) ? `, ${effortLabel.toLowerCase()} effort` : "");
-
-        // Starts empty: the real actions (files written, commands run, the
-        // model's own words) are appended as they happen.
-        await addThinkingStep(thinkingMessage.id, `Working with ${modelName}`);
-
-        const extSummaryParts: string[] = [];
-        if (skillsMeta.skillCount > 0) {
-          extSummaryParts.push(`${skillsMeta.skillCount} skill${skillsMeta.skillCount === 1 ? "" : "s"}`);
-        }
-        if (resolvedMcp.length > 0) {
-          const mcpNames = resolvedMcp.map((entry) => entry.displayName).join(", ");
-          extSummaryParts.push(
-            `${resolvedMcp.length} MCP server${resolvedMcp.length === 1 ? "" : "s"} (${mcpNames})`,
-          );
-        }
-        if (extSummaryParts.length > 0) {
-          await appendThinkingLog(
-            thinkingMessage.id,
-            `Active extensions: ${extSummaryParts.join(", ")}`,
-          );
-        }
-      });
-
-      // Run the agent network - this is the long-running operation
-      console.log("Starting agent network run with input:", event.data.value.substring(0, 100));
       const result = await (async () => {
         try {
+          // Add thinking step before agent starts - different messaging for reasoning models
+          await step.run("start-generation", async () => {
+            const { getModelInfo, supportsEffort, EFFORT_LABELS, DEFAULT_EFFORT } = await import("@/lib/models");
+            const modelInfo = getModelInfo(selectedModel);
+            const effortLabel = EFFORT_LABELS[event.data.effort as keyof typeof EFFORT_LABELS] ?? EFFORT_LABELS[DEFAULT_EFFORT];
+            const modelName = (modelInfo?.name || selectedModel) +
+              (supportsEffort(selectedModel) ? `, ${effortLabel.toLowerCase()} effort` : "");
+
+            // Starts empty: the real actions (files written, commands run, the
+            // model's own words) are appended as they happen.
+            await addThinkingStep(thinkingMessage.id, `Working with ${modelName}`);
+
+            const extSummaryParts: string[] = [];
+            if (skillsMeta.skillCount > 0) {
+              extSummaryParts.push(`${skillsMeta.skillCount} skill${skillsMeta.skillCount === 1 ? "" : "s"}`);
+            }
+            if (mcpBundle.connectedNames.length > 0) {
+              const mcpNames = mcpBundle.connectedNames.join(", ");
+              extSummaryParts.push(
+                `${mcpBundle.connectedNames.length} MCP server${mcpBundle.connectedNames.length === 1 ? "" : "s"} (${mcpNames})`,
+              );
+            }
+            if (extSummaryParts.length > 0) {
+              await appendThinkingLog(
+                thinkingMessage.id,
+                `Active extensions: ${extSummaryParts.join(", ")}`,
+              );
+            }
+          });
+
+          // Run the agent network - this is the long-running operation
+          console.log("Starting agent network run with input:", event.data.value.substring(0, 100));
           return await network.run(agentInput);
         } finally {
-          for (const agent of network.agents.values()) {
-            const clients = (
-              agent as unknown as {
-                _mcpClients?: Array<{ close?: () => Promise<void> }>;
-              }
-            )._mcpClients;
-            if (Array.isArray(clients)) {
-              await Promise.allSettled(clients.map((client) => client?.close?.()));
-            }
-          }
+          await mcpBundle.cleanup();
         }
       })();
 

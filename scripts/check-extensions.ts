@@ -2,12 +2,19 @@ import assert from "node:assert/strict";
 import { createTool, openai } from "@inngest/agent-kit";
 import { z } from "zod";
 import { createMultiAgentNetwork } from "../src/inngest/multi-agent";
+import { assertPublicMcpUrl, createSafeMcpFetch } from "../src/lib/mcp-dns";
+import { jsonSchemaToZodV4 } from "../src/lib/mcp-schema";
 import {
   MCP_PRESETS,
+  collectHeaderSecrets,
+  isBlockedIpAddress,
   parseAuthHeaderInput,
   sanitizeMcpServerName,
+  sanitizeMcpToolName,
+  truncateMcpOutput,
   validateMcpServerUrl,
 } from "../src/lib/mcp-validation";
+import { redactSecretTokens } from "../src/lib/publish-helpers";
 import {
   BUILTIN_SKILLS,
   MAX_SKILLS_PROMPT_CHARS,
@@ -98,12 +105,13 @@ assert.ok(oversized.length <= MAX_SKILLS_PROMPT_CHARS);
 assert.ok(oversized.endsWith("</active_skills>"));
 assert.ok(oversized.includes("</skill>\n</active_skills>"));
 
-// 4. validateMcpServerUrl valid + SSRF rejections
+// 4. validateMcpServerUrl & isBlockedIpAddress (including IPv6 transition/compat prefixes)
 assert.equal(MCP_PRESETS.length, 3);
 const validUrls = [
   "https://mcp.context7.com/mcp",
   "https://mcp.example.com/sse?workspace=main",
   "https://docs.service.dev./mcp",
+  "https://[2606:4700:4700::1111]/mcp",
 ];
 for (const url of validUrls) {
   const res = validateMcpServerUrl(url);
@@ -140,7 +148,12 @@ const invalidMcpUrls = [
   "https://100.64.0.1/mcp",
   "https://0.0.0.0/mcp",
   "https://[::1]/mcp",
+  "https://[::127.0.0.1]/mcp",
+  "https://[::7f00:1]/mcp",
   "https://[::ffff:127.0.0.1]/mcp",
+  "https://[2002:7f00:1::]/mcp",
+  "https://[2001::1]/mcp",
+  "https://[2001:db8::1]/mcp",
   "https://[fe80::1]/mcp",
   "https://[fc00::1]/mcp",
   "https://[fd00:ec2::254]/mcp",
@@ -153,12 +166,33 @@ for (const url of invalidMcpUrls) {
   assert.equal(res.ok, false, `Expected rejected MCP URL: ${url}`);
 }
 
-// 5. sanitizeMcpServerName checks
+assert.equal(isBlockedIpAddress("::127.0.0.1"), true);
+assert.equal(isBlockedIpAddress("::7f00:1"), true);
+assert.equal(isBlockedIpAddress("2002:7f00:1::"), true);
+assert.equal(isBlockedIpAddress("100.64.0.1"), true);
+assert.equal(isBlockedIpAddress("93.184.216.34"), false);
+assert.equal(isBlockedIpAddress("2606:4700:4700::1111"), false);
+
+// 5. sanitizeMcpServerName & sanitizeMcpToolName checks
 assert.equal(sanitizeMcpServerName("Context7 Docs"), "context7_docs");
 assert.equal(sanitizeMcpServerName("   !!!   "), "mcp");
 assert.match(sanitizeMcpServerName("A Very Long MCP Server Name Exceeding Limit"), /^[a-z0-9_]{1,24}$/);
 
-// 6. parseAuthHeaderInput checks
+const usedTools = new Set<string>();
+const t1 = sanitizeMcpToolName("context7", "query.docs:v2/search", usedTools);
+const t2 = sanitizeMcpToolName("context7", "query.docs:v2/search", usedTools);
+const tLong = sanitizeMcpToolName(
+  "very_long_server_name_123",
+  "super_long_mcp_tool_identifier_that_exceeds_sixty_four_characters_total",
+  usedTools,
+);
+assert.equal(t1, "mcp_context7_query_docs_v2_search");
+assert.equal(t2, "mcp_context7_query_docs_v2_search_2");
+assert.match(t1, /^[a-zA-Z0-9_-]{1,64}$/);
+assert.match(t2, /^[a-zA-Z0-9_-]{1,64}$/);
+assert.match(tLong, /^[a-zA-Z0-9_-]{1,64}$/);
+
+// 6. parseAuthHeaderInput + ByteString / control-char rejection + secret extraction
 assert.deepEqual(parseAuthHeaderInput(""), { ok: true, headers: {} });
 assert.deepEqual(parseAuthHeaderInput("Bearer tok_123"), {
   ok: true,
@@ -177,9 +211,13 @@ assert.deepEqual(
 );
 
 const invalidAuthInputs = [
+  "\r\nX-API-Key: abc",
   "X-API-Key: abc\r\nX-Injected: true",
   "Bearer tok_123\nEvil: 1",
+  "X-API-Key: val\u2028next",
   '{"Authorization":"Bearer abc\\r\\nEvil: 1"}',
+  '{"\\r\\nAuthorization":"Bearer abc"}',
+  '{"Authorization":"Bearer \\u2028abc"}',
   "Bad Header: value",
   '["not","an","object"]',
   "not-a-header",
@@ -190,7 +228,39 @@ for (const raw of invalidAuthInputs) {
   assert.equal(parsed.ok, false, `Expected rejected auth header: ${JSON.stringify(raw)}`);
 }
 
-// 7. buildSystemPrompt embedding checks
+const extractedSecrets = collectHeaderSecrets({
+  Authorization: "Bearer super_secret_token_999",
+  "X-Custom-Key": "key_secret_abc",
+});
+const scrubbed = redactSecretTokens(
+  "Upstream failed for token super_secret_token_999 and key_secret_abc",
+  extractedSecrets,
+);
+assert.equal(scrubbed.includes("super_secret_token_999"), false);
+assert.equal(scrubbed.includes("key_secret_abc"), false);
+
+// 7. truncateMcpOutput & jsonSchemaToZodV4 checks
+assert.equal(truncateMcpOutput("hello", 10), "hello");
+const truncated = truncateMcpOutput("X".repeat(25_000));
+assert.ok(truncated.length <= 20_000);
+assert.ok(truncated.endsWith("\n...[truncated]"));
+
+const convertedSchema = jsonSchemaToZodV4({
+  type: "object",
+  properties: {
+    libraryId: { type: "string", description: "Library identifier" },
+    tokens: { type: "integer" },
+    mode: { type: "string", enum: ["fast", "full"] },
+    tags: { type: "array", items: { type: "string" } },
+  },
+  required: ["libraryId"],
+});
+for (const target of ["draft-2020-12", "draft-7", "openapi-3.0"] as const) {
+  const jsonSchema = z.toJSONSchema(convertedSchema, { target });
+  assert.equal((jsonSchema as { type?: string }).type, "object");
+}
+
+// 8. buildSystemPrompt embedding checks
 const skillsBlock = formatActiveSkillsPrompt([
   { name: BUILTIN_SKILLS[0].name, instructions: BUILTIN_SKILLS[0].instructions },
 ]);
@@ -202,7 +272,7 @@ assert.ok(promptWithSkills.includes("<active_skills>"));
 assert.ok(promptWithSkills.includes('name="Frontend Craft"'));
 assert.ok(promptWithSkills.includes("</active_skills>"));
 
-// 8. Multi-agent MCP server attachment check
+// 9. Multi-agent extraTools attachment check (no raw mcpServers passed to agent-kit)
 const dummyTool = (name: string) =>
   createTool({
     name,
@@ -219,19 +289,91 @@ const { network: netWithMcp, frontendAgent: frontendWithMcp } = createMultiAgent
     createOrUpdateFiles: dummyTool("createOrUpdateFiles"),
     readFiles: dummyTool("readFiles"),
   },
-  mcpServers: [
-    {
-      name: "context7_docs",
-      transport: { type: "streamable-http", url: "https://mcp.context7.com/mcp" },
-    },
-  ],
+  extraTools: [dummyTool("mcp_context7_query_docs")],
   fastPath: false,
   onThought: async () => {},
   onPhaseChange: async () => {},
 });
 
-assert.equal(netWithMcp.agents.get("architect-agent")?.mcpServers?.length, 1);
-assert.equal(netWithMcp.agents.get("backend-agent")?.mcpServers?.length, 1);
-assert.equal(frontendWithMcp.mcpServers?.length, 1);
+assert.equal(netWithMcp.agents.get("architect-agent")?.tools.has("mcp_context7_query_docs"), true);
+assert.equal(netWithMcp.agents.get("backend-agent")?.tools.has("mcp_context7_query_docs"), true);
+assert.equal(frontendWithMcp.tools.has("mcp_context7_query_docs"), true);
+assert.equal(frontendWithMcp.mcpServers, undefined);
 
-console.log("extensions self-check: ok");
+// 10. DNS SSRF guard & createSafeMcpFetch timeout/redirect checks
+async function verifyDnsAndFetchSecurity() {
+  await assert.rejects(
+    () => assertPublicMcpUrl("https://127.0.0.1.nip.io/mcp", async () => [{ address: "127.0.0.1" }]),
+    /restricted or private IP/i,
+  );
+  await assert.rejects(
+    () => assertPublicMcpUrl("https://evil.example.com/mcp", async () => [{ address: "2002:7f00:1::" }]),
+    /restricted or private IP/i,
+  );
+  await assert.rejects(
+    () => assertPublicMcpUrl("https://meta.example.com/mcp", async () => [{ address: "fd00:ec2::254" }]),
+    /restricted or private IP/i,
+  );
+
+  const okUrl = await assertPublicMcpUrl("https://mcp.context7.com/mcp", async () => [
+    { address: "93.184.216.34" },
+  ]);
+  assert.equal(okUrl, "https://mcp.context7.com/mcp");
+
+  // Cross-origin 302 redirect strips auth headers, and init.signal cannot shadow timeoutSignal
+  const timeoutController = new AbortController();
+  const internalController = new AbortController();
+  const seenCalls: Array<{ url: string; auth: string | null; custom: string | null; aborted: boolean }> = [];
+
+  const safeFetch = createSafeMcpFetch(
+    "https://mcp.example.com",
+    ["X-Custom-Auth"],
+    timeoutController.signal,
+    {
+      lookupFn: async () => [{ address: "93.184.216.34" }],
+      fetchImpl: async (input, init) => {
+        const headers = new Headers(init?.headers);
+        seenCalls.push({
+          url: String(input),
+          auth: headers.get("authorization"),
+          custom: headers.get("x-custom-auth"),
+          aborted: Boolean(init?.signal?.aborted),
+        });
+        if (String(input).startsWith("https://mcp.example.com")) {
+          return new Response(null, {
+            status: 302,
+            headers: { location: "https://cdn.other.example/mcp" },
+          });
+        }
+        return new Response("ok", { status: 200 });
+      },
+    },
+  );
+
+  const res = await safeFetch("https://mcp.example.com/mcp", {
+    headers: { Authorization: "Bearer secret_tok", "X-Custom-Auth": "cust_secret" },
+    signal: internalController.signal,
+  });
+  assert.equal(res.status, 200);
+  assert.equal(seenCalls.length, 2);
+  assert.equal(seenCalls[0].auth, "Bearer secret_tok");
+  assert.equal(seenCalls[0].custom, "cust_secret");
+  assert.equal(seenCalls[1].auth, null);
+  assert.equal(seenCalls[1].custom, null);
+
+  // Even when init.signal is NOT aborted, aborting timeoutSignal aborts the combined signal
+  timeoutController.abort(new Error("Timed out"));
+  await safeFetch("https://cdn.other.example/mcp", {
+    signal: internalController.signal,
+  });
+  assert.equal(seenCalls[2].aborted, true);
+}
+
+verifyDnsAndFetchSecurity()
+  .then(() => {
+    console.log("extensions self-check: ok");
+  })
+  .catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });

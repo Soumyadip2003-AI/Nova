@@ -4,7 +4,6 @@ import {
   createAgent,
   createNetwork,
   createState,
-  type MCP,
   type Message,
   type Network,
   type NetworkRun,
@@ -48,7 +47,7 @@ export interface CreateMultiAgentNetworkOptions {
   model: NonNullable<Agent.Constructor<MultiAgentState>["model"]>;
   baseSystemPrompt: string;
   tools: MultiAgentTools;
-  mcpServers?: MCP.Server[];
+  extraTools?: Tool.Any[];
   fastPath: boolean;
   onThought: (line: string) => Promise<void>;
   onPhaseChange: (role: AgentRole) => Promise<void>;
@@ -431,16 +430,15 @@ function ensureUserTurnAfterAssistant(
 export function createMultiAgentNetwork(
   opts: CreateMultiAgentNetworkOptions,
 ): MultiAgentNetworkBundle {
-  const { model, baseSystemPrompt, tools, mcpServers, fastPath, onThought, onPhaseChange } = opts;
-  const mcpConfig = mcpServers?.length ? { mcpServers } : {};
+  const { model, baseSystemPrompt, tools, extraTools, fastPath, onThought, onPhaseChange } = opts;
+  const mcpTools = extraTools?.length ? extraTools : [];
 
   const architectAgent = createAgent<MultiAgentState>({
     name: ARCHITECT_AGENT_NAME,
     description: "Software architect that inspects existing code and emits <architecture_plan>",
     system: `${baseSystemPrompt}\n\n${ARCHITECT_ROLE_PROMPT}`,
     model,
-    tools: [tools.readFiles],
-    ...mcpConfig,
+    tools: [tools.readFiles, ...mcpTools],
     lifecycle: {
       onResponse: async ({ result, network }) => {
         const text = assistantTextContent(result);
@@ -483,8 +481,7 @@ export function createMultiAgentNetwork(
       return `${baseSystemPrompt}\n\n${BACKEND_ROLE_PROMPT}${planSection}`;
     },
     model,
-    tools: [tools.terminal, tools.createOrUpdateFiles, tools.readFiles],
-    ...mcpConfig,
+    tools: [tools.terminal, tools.createOrUpdateFiles, tools.readFiles, ...mcpTools],
     lifecycle: {
       onStart: async ({ prompt, history }) => ({
         prompt,
@@ -534,8 +531,7 @@ export function createMultiAgentNetwork(
       return sections.join("\n\n");
     },
     model,
-    tools: [tools.terminal, tools.createOrUpdateFiles, tools.readFiles],
-    ...mcpConfig,
+    tools: [tools.terminal, tools.createOrUpdateFiles, tools.readFiles, ...mcpTools],
     lifecycle: {
       onStart: async ({ prompt, history }) => ({
         prompt,

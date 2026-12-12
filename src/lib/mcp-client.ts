@@ -1,15 +1,23 @@
 import "server-only";
+import { createTool, type Tool } from "@inngest/agent-kit";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { SSEClientTransport } from "@modelcontextprotocol/sdk/client/sse.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { MCP } from "@inngest/agent-kit";
 import { prisma } from "@/lib/db";
 import { decryptSecret, isEnvEncryptionConfigured } from "@/lib/env-crypto";
+import { createSafeMcpFetch } from "@/lib/mcp-dns";
+import { jsonSchemaToZodV4 } from "@/lib/mcp-schema";
 import {
+  MAX_MCP_TOOL_OUTPUT_CHARS,
   MAX_PROJECT_MCP_SERVERS,
+  MAX_TOOLS_PER_MCP_SERVER,
+  MAX_TOTAL_MCP_TOOLS,
   type McpTransportValue,
+  collectHeaderSecrets,
   parseAuthHeaderInput,
   sanitizeMcpServerName,
+  sanitizeMcpToolName,
+  truncateMcpOutput,
   validateMcpServerUrl,
 } from "@/lib/mcp-validation";
 import { redactSecretTokens } from "@/lib/publish-helpers";
@@ -25,70 +33,91 @@ export type McpDiscoveredTool = {
   description: string;
 };
 
-const MAX_DISCOVERED_TOOLS = 50;
 const MAX_TOOL_DESCRIPTION_CHARS = 200;
-const MAX_REDIRECT_HOPS = 3;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MCP_CONNECT_TIMEOUT_MS = 10_000;
+const MCP_CALL_TIMEOUT_MS = 25_000;
 
-function collectHeaderSecrets(headers?: Record<string, string>): string[] {
-  if (!headers) return [];
-  const secrets: string[] = [];
-  for (const [key, val] of Object.entries(headers)) {
-    const trimmed = val.trim();
-    if (!trimmed) continue;
-    secrets.push(trimmed, `${key}: ${trimmed}`);
+type ConnectedMcpSession = {
+  client: Client;
+  transport: StreamableHTTPClientTransport | SSEClientTransport;
+  tools: Awaited<ReturnType<Client["listTools"]>>["tools"];
+  close: () => Promise<void>;
+};
+
+function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error ? signal.reason : new Error("MCP operation timed out."),
+    );
   }
-  return secrets;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(
+        signal.reason instanceof Error ? signal.reason : new Error("MCP operation timed out."),
+      );
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
-function createSafeMcpFetch(
-  initialOrigin: string,
-  protectedHeaderNames: string[],
-  signal: AbortSignal,
-): typeof fetch {
-  return async (input, init) => {
-    let currentUrl =
-      input instanceof Request ? input.url : input instanceof URL ? input.toString() : String(input);
+function formatMcpToolResult(rawResult: unknown): string {
+  if (!rawResult || typeof rawResult !== "object") {
+    return truncateMcpOutput(String(rawResult ?? ""), MAX_MCP_TOOL_OUTPUT_CHARS);
+  }
 
-    for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-      const check = validateMcpServerUrl(currentUrl);
-      if (!check.ok) {
-        throw new Error(`Blocked unsafe MCP URL: ${check.error}`);
-      }
+  const result = rawResult as {
+    content?: unknown;
+    structuredContent?: unknown;
+    toolResult?: unknown;
+    isError?: boolean;
+  };
 
-      const nextOrigin = new URL(check.url).origin;
-      const headers = new Headers(init?.headers);
-      if (nextOrigin !== initialOrigin) {
-        // Never leak user-configured auth credentials on cross-origin redirects.
-        headers.delete("authorization");
-        headers.delete("x-api-key");
-        for (const name of protectedHeaderNames) {
-          headers.delete(name);
+  let body = "";
+  if (Array.isArray(result.content)) {
+    const parts: string[] = [];
+    for (const item of result.content) {
+      if (
+        item &&
+        typeof item === "object" &&
+        (item as { type?: unknown }).type === "text" &&
+        typeof (item as { text?: unknown }).text === "string"
+      ) {
+        parts.push((item as { text: string }).text);
+      } else {
+        try {
+          parts.push(JSON.stringify(item));
+        } catch {
+          parts.push(String(item));
         }
       }
-
-      const response = await fetch(check.url, {
-        ...init,
-        headers: nextOrigin === initialOrigin ? init?.headers : headers,
-        redirect: "manual",
-        signal: init?.signal ?? signal,
-      });
-
-      if (!REDIRECT_STATUSES.has(response.status)) {
-        return response;
-      }
-
-      const location = response.headers.get("location");
-      await response.body?.cancel().catch(() => {});
-      if (!location) {
-        throw new Error(`MCP server returned redirect (${response.status}) without Location.`);
-      }
-
-      currentUrl = new URL(location, check.url).toString();
     }
+    body = parts.join("\n").trim();
+  }
 
-    throw new Error("MCP server exceeded maximum redirect limit.");
-  };
+  if (!body) {
+    const fallbackPayload = result.structuredContent ?? result.toolResult ?? result;
+    try {
+      body =
+        typeof fallbackPayload === "string"
+          ? fallbackPayload
+          : JSON.stringify(fallbackPayload, null, 2);
+    } catch {
+      body = String(fallbackPayload);
+    }
+  }
+
+  const formatted = result.isError ? `[MCP tool returned an error]\n${body}` : body;
+  return truncateMcpOutput(formatted, MAX_MCP_TOOL_OUTPUT_CHARS);
 }
 
 /**
@@ -111,6 +140,97 @@ export function decryptStoredMcpHeaders(
   return Object.keys(parsed.headers).length > 0 ? parsed.headers : undefined;
 }
 
+async function connectMcpSession(opts: {
+  url: string;
+  transport: McpTransportValue;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+}): Promise<ConnectedMcpSession> {
+  const secrets = collectHeaderSecrets(opts.headers);
+  const urlCheck = validateMcpServerUrl(opts.url);
+  if (!urlCheck.ok) {
+    throw new Error(redactSecretTokens(urlCheck.error, secrets));
+  }
+
+  const hasHeaders = Boolean(opts.headers && Object.keys(opts.headers).length > 0);
+  if (hasHeaders && opts.headers) {
+    for (const [k, v] of Object.entries(opts.headers)) {
+      if (/[^\x20-\x7E]/.test(k) || /[^\x20-\x7E]/.test(v)) {
+        throw new Error("MCP auth headers contain invalid control or non-ASCII characters.");
+      }
+    }
+  }
+
+  const timeoutMs = opts.timeoutMs ?? MCP_CONNECT_TIMEOUT_MS;
+  const connectController = new AbortController();
+  const connectTimer = setTimeout(() => {
+    connectController.abort(new Error(`MCP server timed out after ${timeoutMs}ms.`));
+  }, timeoutMs);
+
+  const parsedUrl = new URL(urlCheck.url);
+  const safeFetch = createSafeMcpFetch(
+    parsedUrl.origin,
+    Object.keys(opts.headers ?? {}),
+    connectController.signal,
+  );
+  const requestInit: RequestInit | undefined = hasHeaders
+    ? { headers: opts.headers }
+    : undefined;
+
+  const client = new Client({
+    name: "nova-mcp-client",
+    version: "1.0.0",
+  });
+
+  const transport =
+    opts.transport === "SSE"
+      ? new SSEClientTransport(parsedUrl, {
+          ...(requestInit ? { requestInit } : {}),
+          fetch: safeFetch,
+        })
+      : new StreamableHTTPClientTransport(parsedUrl, {
+          ...(requestInit ? { requestInit } : {}),
+          fetch: safeFetch,
+        });
+
+  const closeSession = async () => {
+    await client.close().catch(() => {});
+    await transport.close().catch(() => {});
+  };
+
+  try {
+    await raceWithSignal(
+      client.connect(transport, {
+        signal: connectController.signal,
+        timeout: timeoutMs,
+      }),
+      connectController.signal,
+    );
+
+    const listResult = await raceWithSignal(
+      client.listTools(undefined, {
+        signal: connectController.signal,
+        timeout: timeoutMs,
+      }),
+      connectController.signal,
+    );
+
+    return {
+      client,
+      transport,
+      tools: listResult.tools ?? [],
+      close: closeSession,
+    };
+  } catch (error) {
+    await closeSession();
+    const rawMessage =
+      error instanceof Error ? error.message : "Could not connect to MCP server.";
+    throw new Error(redactSecretTokens(rawMessage, secrets));
+  } finally {
+    clearTimeout(connectTimer);
+  }
+}
+
 /**
  * Connects to a remote HTTPS MCP server, discovers up to 50 tools, closes the connection,
  * and scrubs any auth header values from thrown errors.
@@ -121,85 +241,24 @@ export async function probeMcpServer(opts: {
   headers?: Record<string, string>;
   timeoutMs?: number;
 }): Promise<{ tools: McpDiscoveredTool[] }> {
-  const secrets = collectHeaderSecrets(opts.headers);
-  const urlCheck = validateMcpServerUrl(opts.url);
-  if (!urlCheck.ok) {
-    throw new Error(redactSecretTokens(urlCheck.error, secrets));
-  }
-
-  const hasHeaders = Boolean(opts.headers && Object.keys(opts.headers).length > 0);
-  if (hasHeaders && opts.headers) {
-    for (const [k, v] of Object.entries(opts.headers)) {
-      if (/[\r\n\0]/.test(k) || /[\r\n\0]/.test(v)) {
-        throw new Error("MCP auth headers cannot contain newline or control characters.");
-      }
-    }
-  }
-
-  const timeoutMs = opts.timeoutMs ?? 10_000;
-  const controller = new AbortController();
-  const timer = setTimeout(() => {
-    controller.abort(new Error(`MCP server timed out after ${timeoutMs}ms.`));
-  }, timeoutMs);
-
-  const parsedUrl = new URL(urlCheck.url);
-  const safeFetch = createSafeMcpFetch(
-    parsedUrl.origin,
-    Object.keys(opts.headers ?? {}),
-    controller.signal,
-  );
-  const requestInit: RequestInit = {
-    ...(hasHeaders ? { headers: opts.headers } : {}),
-    signal: controller.signal,
-  };
-
-  const client = new Client({
-    name: "nova-mcp-probe",
-    version: "1.0.0",
+  const session = await connectMcpSession({
+    url: opts.url,
+    transport: opts.transport,
+    headers: opts.headers,
+    timeoutMs: opts.timeoutMs ?? MCP_CONNECT_TIMEOUT_MS,
   });
 
-  let transport: StreamableHTTPClientTransport | SSEClientTransport | null = null;
-
   try {
-    transport =
-      opts.transport === "SSE"
-        ? new SSEClientTransport(parsedUrl, {
-            requestInit,
-            fetch: safeFetch,
-          })
-        : new StreamableHTTPClientTransport(parsedUrl, {
-            requestInit,
-            fetch: safeFetch,
-          });
-
-    await client.connect(transport, {
-      signal: controller.signal,
-      timeout: timeoutMs,
-    });
-
-    const listResult = await client.listTools(undefined, {
-      signal: controller.signal,
-      timeout: timeoutMs,
-    });
-
-    const tools: McpDiscoveredTool[] = (listResult.tools ?? [])
-      .slice(0, MAX_DISCOVERED_TOOLS)
+    const tools: McpDiscoveredTool[] = session.tools
+      .slice(0, MAX_TOTAL_MCP_TOOLS)
       .map((tool) => ({
         name: String(tool.name).slice(0, 120),
         description: (tool.description ?? "").trim().slice(0, MAX_TOOL_DESCRIPTION_CHARS),
       }));
 
     return { tools };
-  } catch (error) {
-    const rawMessage =
-      error instanceof Error
-        ? error.message
-        : "Could not connect to MCP server.";
-    throw new Error(redactSecretTokens(rawMessage, secrets));
   } finally {
-    clearTimeout(timer);
-    await client.close().catch(() => {});
-    await transport?.close().catch(() => {});
+    await session.close();
   }
 }
 
@@ -349,15 +408,22 @@ function buildUniqueMcpSlug(name: string, usedNames: Set<string>): string {
 }
 
 /**
- * Resolves up to `MAX_PROJECT_MCP_SERVERS` owner-scoped MCP servers into AgentKit `MCP.Server` configs,
- * re-validating URLs against SSRF and decrypting optional auth headers at runtime.
+ * Connects directly to up to `MAX_PROJECT_MCP_SERVERS` owner-scoped HTTPS MCP servers using
+ * `@modelcontextprotocol/sdk` `Client` + SSRF/DNS-safe `fetch`, wraps up to 20 tools per server
+ * (50 total) as `@inngest/agent-kit` `Tool` instances, and returns a `cleanup` callback.
  */
-export async function resolveProjectMcpServers(
+export async function resolveProjectMcpTools(
   ownerUserId: string,
   enabledMcpIds: string[],
-): Promise<Array<{ id: string; displayName: string; server: MCP.Server }>> {
+): Promise<{
+  tools: Tool.Any[];
+  connectedNames: string[];
+  cleanup: () => Promise<void>;
+}> {
   const uniqueIds = [...new Set(enabledMcpIds)].slice(0, MAX_PROJECT_MCP_SERVERS);
-  if (uniqueIds.length === 0) return [];
+  if (uniqueIds.length === 0) {
+    return { tools: [], connectedNames: [], cleanup: async () => {} };
+  }
 
   const rows = await prisma.userMcpServer.findMany({
     where: {
@@ -367,54 +433,130 @@ export async function resolveProjectMcpServers(
   });
   const rowMap = new Map(rows.map((row) => [row.id, row]));
 
-  const usedNames = new Set<string>();
-  const resolved: Array<{ id: string; displayName: string; server: MCP.Server }> = [];
+  const sessions: ConnectedMcpSession[] = [];
+  const tools: Tool.Any[] = [];
+  const connectedNames: string[] = [];
+  const usedServerSlugs = new Set<string>();
+  const usedToolNames = new Set<string>();
 
   for (const id of uniqueIds) {
+    if (tools.length >= MAX_TOTAL_MCP_TOOLS) break;
     const row = rowMap.get(id);
     if (!row) continue;
 
-    const urlCheck = validateMcpServerUrl(row.url);
-    if (!urlCheck.ok) {
-      console.warn(`[mcp] Skipping MCP server "${row.name}": ${urlCheck.error}`);
-      continue;
-    }
+    let secrets: string[] = [];
 
-    let headers: Record<string, string> | undefined;
-    if (row.authHeaderEnc) {
-      try {
-        headers = decryptStoredMcpHeaders(row.authHeaderEnc);
-      } catch {
-        console.warn(`[mcp] Skipping MCP server "${row.name}": could not decrypt auth headers.`);
+    try {
+      const urlCheck = validateMcpServerUrl(row.url);
+      if (!urlCheck.ok) {
+        console.warn(`[mcp] Skipping MCP server "${row.name}": ${urlCheck.error}`);
         continue;
       }
+
+      const headers = row.authHeaderEnc
+        ? decryptStoredMcpHeaders(row.authHeaderEnc)
+        : undefined;
+      secrets = collectHeaderSecrets(headers);
+
+      const session = await connectMcpSession({
+        url: urlCheck.url,
+        transport: row.transport,
+        headers,
+        timeoutMs: MCP_CONNECT_TIMEOUT_MS,
+      });
+
+      const remainingSlots = MAX_TOTAL_MCP_TOOLS - tools.length;
+      const serverTools = session.tools.slice(
+        0,
+        Math.min(MAX_TOOLS_PER_MCP_SERVER, remainingSlots),
+      );
+
+      if (serverTools.length === 0) {
+        await session.close();
+        continue;
+      }
+
+      sessions.push(session);
+      connectedNames.push(row.name);
+
+      const serverSlug = buildUniqueMcpSlug(row.name, usedServerSlugs);
+      const serverSecrets = secrets;
+
+      for (const rawTool of serverTools) {
+        const rawToolName = String(rawTool.name);
+        const safeToolName = sanitizeMcpToolName(
+          serverSlug,
+          rawToolName,
+          usedToolNames,
+        );
+        const parameters = jsonSchemaToZodV4(rawTool.inputSchema);
+        const description =
+          (rawTool.description ?? "").trim().slice(0, 500) ||
+          `MCP tool "${rawToolName}" from ${row.name}`;
+
+        const wrappedTool = createTool({
+          name: safeToolName,
+          description,
+          parameters,
+          handler: async (input, { step }) => {
+            const executeCall = async () => {
+              const callController = new AbortController();
+              const callTimer = setTimeout(() => {
+                callController.abort(
+                  new Error(
+                    `MCP tool "${rawToolName}" timed out after ${MCP_CALL_TIMEOUT_MS}ms.`,
+                  ),
+                );
+              }, MCP_CALL_TIMEOUT_MS);
+
+              try {
+                const callResult = await raceWithSignal(
+                  session.client.callTool(
+                    {
+                      name: rawToolName,
+                      arguments: (input ?? {}) as Record<string, unknown>,
+                    },
+                    undefined,
+                    {
+                      signal: callController.signal,
+                      timeout: MCP_CALL_TIMEOUT_MS,
+                    },
+                  ),
+                  callController.signal,
+                );
+                return formatMcpToolResult(callResult);
+              } catch (error) {
+                const rawMsg =
+                  error instanceof Error ? error.message : "MCP tool call failed.";
+                return `MCP tool error (${rawToolName}): ${redactSecretTokens(rawMsg, serverSecrets)}`;
+              } finally {
+                clearTimeout(callTimer);
+              }
+            };
+
+            return step
+              ? await step.run("mcp-tool", executeCall)
+              : await executeCall();
+          },
+        }) as Tool.Any;
+
+        wrappedTool.strict = false;
+        tools.push(wrappedTool);
+      }
+    } catch (error) {
+      const rawMsg =
+        error instanceof Error ? error.message : "Could not connect to MCP server.";
+      console.warn(
+        `[mcp] Skipping MCP server "${row.name}": ${redactSecretTokens(rawMsg, secrets)}`,
+      );
     }
-
-    const safeName = buildUniqueMcpSlug(row.name, usedNames);
-    const requestInit = headers ? { headers } : undefined;
-
-    const transport: MCP.Server["transport"] =
-      row.transport === "SSE"
-        ? {
-            type: "sse",
-            url: urlCheck.url,
-            ...(requestInit ? { requestInit } : {}),
-          }
-        : {
-            type: "streamable-http",
-            url: urlCheck.url,
-            ...(requestInit ? { requestInit } : {}),
-          };
-
-    resolved.push({
-      id: row.id,
-      displayName: row.name,
-      server: {
-        name: safeName,
-        transport,
-      },
-    });
   }
 
-  return resolved;
+  return {
+    tools,
+    connectedNames,
+    cleanup: async () => {
+      await Promise.allSettled(sessions.map((session) => session.close()));
+    },
+  };
 }
