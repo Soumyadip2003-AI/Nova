@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -12,6 +11,7 @@ import {
   LockIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { UsageDialog } from "@/components/usage-dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -128,6 +128,7 @@ export const ModelSelector = ({
   const trpc = useTRPC();
   const { isSignedIn } = useAuth();
   const isMobile = useIsMobile();
+  const [usageOpen, setUsageOpen] = useState(false);
   const [storedEffort, setStoredEffort] = useEffort();
   const activeEffort = controlledEffort ?? storedEffort;
   const setEffort = onEffortChange ?? setStoredEffort;
@@ -143,6 +144,11 @@ export const ModelSelector = ({
   });
 
   const isPro = usage?.plan === "PRO";
+  const totalCredits = usage?.totalCredits ?? (isPro ? 100 : 5);
+  const usedPercent =
+    usage && totalCredits > 0
+      ? Math.min(100, Math.round((Math.max(0, totalCredits - usage.remainingPoints) / totalCredits) * 100))
+      : null;
   const availableModels: ModelInfo[] = Object.values(AI_MODELS).filter((m) =>
     providers ? providers[m.provider] : m.provider === "openai"
   );
@@ -208,6 +214,7 @@ export const ModelSelector = ({
   };
 
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild disabled={disabled}>
         <button
@@ -363,24 +370,28 @@ export const ModelSelector = ({
 
         <DropdownMenuSeparator className="my-1.5" />
 
-        <DropdownMenuItem asChild className="cursor-pointer justify-between rounded-xl px-2.5 py-2 text-[13.5px]">
-          <Link href="/pricing">
-            <span className="flex items-center gap-2.5 font-medium text-foreground">
-              <GaugeIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-              <span>View Usage</span>
-            </span>
-            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              {usage && (
-                <span className="font-mono tabular-nums">
-                  {usage.remainingPoints} left
-                </span>
-              )}
-              <ChevronRightIcon className="size-3.5" aria-hidden="true" />
-            </span>
-          </Link>
+        <DropdownMenuItem
+          onSelect={() => setUsageOpen(true)}
+          className="cursor-pointer justify-between rounded-xl px-2.5 py-2 text-[13.5px]"
+        >
+          <span className="flex items-center gap-2.5 font-medium text-foreground">
+            <GaugeIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+            <span>View Usage</span>
+          </span>
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            {usedPercent !== null && (
+              <span className="font-mono tabular-nums">
+                {usedPercent}% used
+              </span>
+            )}
+            <ChevronRightIcon className="size-3.5" aria-hidden="true" />
+          </span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+
+    <UsageDialog open={usageOpen} onOpenChange={setUsageOpen} usage={usage} />
+    </>
   );
 };
 
