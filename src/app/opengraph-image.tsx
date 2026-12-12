@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import { NOVA_MARK_PATH } from "@/components/logo";
 
 // The card shown when a Nova link is shared on social apps and chats.
 export const alt = "Nova: describe an app, get it built and working";
@@ -21,7 +22,9 @@ export default function OpengraphImage() {
                 }}
             >
                 <div style={{ display: "flex", alignItems: "center", gap: 16, fontSize: 44, fontWeight: 800 }}>
-                    <div style={{ width: 44, height: 44, borderRadius: 999, border: "12px solid #fff" }} />
+                    <svg width="44" height="44" viewBox="0 0 32 32" fill="none">
+                        <path d={NOVA_MARK_PATH} fill="#ffffff" />
+                    </svg>
                     nova
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
