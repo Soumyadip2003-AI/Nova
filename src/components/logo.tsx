@@ -1,6 +1,8 @@
-"use client";
-
 import { cn } from "@/lib/utils";
+
+/** Monolith N: 24x24 geometric square carved by two opposite right-triangle voids (6.2u uniform weight). */
+export const NOVA_MARK_PATH =
+    "M4 5.5C4 4.67157 4.67157 4 5.5 4H11.4L21.8 18.8V4H26.5C27.3284 4 28 4.67157 28 5.5V26.5C28 27.3284 27.3284 28 26.5 28H20.6L10.2 13.2V28H5.5C4.67157 28 4 27.3284 4 26.5V5.5Z";
 
 interface LogoProps {
     size?: number;
@@ -10,25 +12,28 @@ interface LogoProps {
     hover?: boolean;
     withContainer?: boolean;
     containerClassName?: string;
-    /** Spins the ring slowly while Nova is working. */
+    /** Pulses gently while Nova is working. */
     pulse?: boolean;
-    /** White wordmark, for use on the nova gradient. */
+    /** White mark and wordmark, for use on the nova gradient. */
     inverted?: boolean;
 }
 
-/** The Nova mark: a ring of the nova gradient. */
-const Mark = ({ size, pulse }: { size: number; pulse?: boolean }) => (
-    <span
+const Mark = ({ size, pulse, inverted }: { size: number; pulse?: boolean; inverted?: boolean }) => (
+    <svg
+        width={size}
+        height={size}
+        viewBox="0 0 32 32"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
-        className={cn("relative inline-block shrink-0 rounded-full", pulse && "animate-spin [animation-duration:3s]")}
-        style={{
-            width: size,
-            height: size,
-            background: "conic-gradient(from 200deg, #ff6a3d, #ff3d7f, #7c5cff, #1fc8e6, #ff6a3d)",
-            WebkitMask: `radial-gradient(circle, transparent ${size * 0.2}px, #000 ${size * 0.2 + 0.5}px)`,
-            mask: `radial-gradient(circle, transparent ${size * 0.2}px, #000 ${size * 0.2 + 0.5}px)`,
-        }}
-    />
+        className={cn(
+            "shrink-0",
+            inverted ? "text-white" : "text-foreground",
+            pulse && "animate-pulse",
+        )}
+    >
+        <path d={NOVA_MARK_PATH} fill="currentColor" />
+    </svg>
 );
 
 export const Logo = ({
@@ -42,10 +47,10 @@ export const Logo = ({
 }: LogoProps) => {
     const mark = withContainer ? (
         <span className={cn("flex items-center justify-center", containerClassName)}>
-            <Mark size={size} pulse={pulse} />
+            <Mark size={size} pulse={pulse} inverted={inverted} />
         </span>
     ) : (
-        <Mark size={size} pulse={pulse} />
+        <Mark size={size} pulse={pulse} inverted={inverted} />
     );
 
     return (
