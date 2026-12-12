@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
 import { useAuth } from "@clerk/nextjs";
 import { useQuery } from "@tanstack/react-query";
 import { upload } from "@vercel/blob/client";
@@ -9,7 +9,7 @@ import { useTRPC } from "@/trpc/client";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
-    DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+    DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import {
     MAX_LINKS, PLAN_LIMITS, RECORDING_FRAMES, fileKind, isFetchableUrl, uploadPrefix, uploadType,
@@ -307,10 +307,21 @@ function ItemList({ state }: { state: AttachmentsState }) {
     );
 }
 
-/** The "+" button: upload from the computer, or add a link. */
-export function AttachButton({ state, disabled }: { state: AttachmentsState; disabled?: boolean }) {
+/** The "+" button: upload from the computer, add a link, plus optional workspace actions. */
+export function AttachButton({
+    state,
+    disabled,
+    attachmentsDisabled,
+    extraItems,
+}: {
+    state: AttachmentsState;
+    disabled?: boolean;
+    attachmentsDisabled?: boolean;
+    extraItems?: ReactNode;
+}) {
     const inputRef = useRef<HTMLInputElement>(null);
     if (!state.enabled) return null;
+    const disableUploads = Boolean(disabled || attachmentsDisabled);
 
     return (
         <>
@@ -331,27 +342,41 @@ export function AttachButton({ state, disabled }: { state: AttachmentsState; dis
                             type="button"
                             variant="ghost"
                             disabled={disabled}
-                            aria-label="Add design references"
+                            aria-label={extraItems ? "Add references or project settings" : "Add design references"}
                             className="size-9 shrink-0 rounded-full bg-muted p-0 text-foreground hover:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring"
                         >
                             <PlusIcon className="size-4" aria-hidden />
                         </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="w-64 rounded-2xl p-1.5">
-                        <DropdownMenuItem className="cursor-pointer gap-3 rounded-xl py-2" onSelect={() => inputRef.current?.click()}>
+                        <DropdownMenuItem
+                            disabled={disableUploads}
+                            className="cursor-pointer gap-3 rounded-xl py-2"
+                            onSelect={() => inputRef.current?.click()}
+                        >
                             <PaperclipIcon className="size-4" aria-hidden />
                             <span className="flex flex-col">
                                 <span className="font-medium">Upload from computer</span>
                                 <span className="text-xs text-muted-foreground">Screenshots, recordings, PDFs, files</span>
                             </span>
                         </DropdownMenuItem>
-                        <DropdownMenuItem className="cursor-pointer gap-3 rounded-xl py-2" onSelect={() => state.setLinkOpen(true)}>
+                        <DropdownMenuItem
+                            disabled={disableUploads}
+                            className="cursor-pointer gap-3 rounded-xl py-2"
+                            onSelect={() => state.setLinkOpen(true)}
+                        >
                             <LinkIcon className="size-4" aria-hidden />
                             <span className="flex flex-col">
                                 <span className="font-medium">Add a link</span>
                                 <span className="text-xs text-muted-foreground">A site whose look you like</span>
                             </span>
                         </DropdownMenuItem>
+                        {extraItems && (
+                            <>
+                                <DropdownMenuSeparator />
+                                {extraItems}
+                            </>
+                        )}
                     </DropdownMenuContent>
                 </DropdownMenu>
         </>

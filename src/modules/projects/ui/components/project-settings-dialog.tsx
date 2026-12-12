@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { BlocksIcon, DatabaseIcon, KeyRoundIcon, UsersIcon } from "lucide-react";
 import type { ProjectAccessRole } from "@/lib/project-access";
 import {
@@ -15,11 +16,14 @@ import { ProjectBackendPanel } from "./project-backend-panel";
 import { ProjectSecretsPanel } from "./project-secrets-panel";
 import { ProjectExtensionsPanel } from "./project-extensions-panel";
 
+export type ProjectSettingsTab = "team" | "backend" | "secrets" | "extensions";
+
 export interface ProjectSettingsDialogProps {
     projectId: string;
     projectName: string;
     role: ProjectAccessRole;
     open: boolean;
+    initialTab?: ProjectSettingsTab;
     onOpenChange: (open: boolean) => void;
 }
 
@@ -31,9 +35,17 @@ export function ProjectSettingsDialog({
     projectName,
     role,
     open,
+    initialTab = "team",
     onOpenChange,
 }: ProjectSettingsDialogProps) {
     const isOwner = role === "OWNER";
+    const [activeTab, setActiveTab] = useState<ProjectSettingsTab>(initialTab);
+
+    useEffect(() => {
+        if (open) {
+            setActiveTab(initialTab);
+        }
+    }, [open, initialTab]);
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
@@ -48,7 +60,11 @@ export function ProjectSettingsDialog({
                 </DialogHeader>
 
                 {isOwner ? (
-                    <Tabs defaultValue="team" className="mt-2 min-w-0 space-y-4">
+                    <Tabs
+                        value={activeTab}
+                        onValueChange={(v) => setActiveTab(v as ProjectSettingsTab)}
+                        className="mt-2 min-w-0 space-y-4"
+                    >
                         <TabsList className="grid h-auto w-full grid-cols-2 gap-1 rounded-2xl bg-muted p-1 sm:grid-cols-4 sm:rounded-full">
                             <TabsTrigger value="team" className={tabTriggerClass}>
                                 <UsersIcon className="size-3.5" aria-hidden />
