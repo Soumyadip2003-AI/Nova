@@ -26,6 +26,8 @@ const shortCommand = (cmd: string) => {
 import { buildSystemPrompt, RESPONSE_PROMPT, FRAGMENT_TITLE_PROMPT } from '@/prompt';
 import { getBackendBlueprint } from '@/lib/backend-blueprints';
 import { isDesignPresetId } from '@/lib/design-presets';
+import { resolveProjectMcpServers, resolveProjectSkills } from '@/lib/mcp-client';
+import { formatActiveSkillsPrompt } from '@/lib/skills-catalog';
 import { prisma } from '@/lib/db';
 import {
   createThinkingMessage,
@@ -162,22 +164,28 @@ export const codeAgentFunction = inngest.createFunction(
       }
     });
 
-    // Get project name, design preset, and managed backend config for later use
+    // Get project name, design preset, managed backend config, and enabled extensions
     const projectMeta = await step.run("get-project-name", async () => {
       const project = await prisma.project.findUnique({
         where: { id: event.data.projectId },
         select: {
           name: true,
+          userId: true,
           designPreset: true,
           backendMode: true,
           authEnabled: true,
+          enabledSkills: true,
+          enabledMcpIds: true,
         },
       });
       return {
         name: project?.name || "Fragment",
+        userId: project?.userId ?? null,
         designPreset: project?.designPreset ?? null,
         backendMode: project?.backendMode ?? ("SQLITE" as const),
         authEnabled: project?.authEnabled ?? false,
+        enabledSkills: project?.enabledSkills ?? [],
+        enabledMcpIds: project?.enabledMcpIds ?? [],
       };
     });
     const projectName = projectMeta.name;
@@ -190,6 +198,19 @@ export const codeAgentFunction = inngest.createFunction(
       projectMeta.backendMode ?? "SQLITE",
       Boolean(projectMeta.authEnabled),
     );
+    const skillsMeta = await step.run("load-skills", async () => {
+      if (!projectMeta.userId || !projectMeta.enabledSkills.length) {
+        return { skillsPrompt: "", skillCount: 0 };
+      }
+      const resolved = await resolveProjectSkills(
+        projectMeta.userId,
+        projectMeta.enabledSkills,
+      );
+      return {
+        skillsPrompt: formatActiveSkillsPrompt(resolved),
+        skillCount: resolved.length,
+      };
+    });
 
     // Failures here are retried by Inngest; cleanup and the refund happen once,
     // in onFailure, instead of on every attempt.
@@ -271,7 +292,11 @@ export const codeAgentFunction = inngest.createFunction(
 
 
 
-    const baseSystemPrompt = buildSystemPrompt({ designPreset, backendBlueprint });
+    const baseSystemPrompt = buildSystemPrompt({
+      designPreset,
+      backendBlueprint,
+      skillsPrompt: skillsMeta.skillsPrompt,
+    });
     const agentModel = buildAgentModel(selectedModel, event.data.effort);
 
     const terminalTool = createTool({
@@ -462,6 +487,20 @@ export const codeAgentFunction = inngest.createFunction(
         );
       });
 
+      // Resolve MCP servers outside step.run so decrypted auth headers are never persisted in Inngest step state.
+      let resolvedMcp: Awaited<ReturnType<typeof resolveProjectMcpServers>> = [];
+      if (projectMeta.userId && projectMeta.enabledMcpIds.length > 0) {
+        try {
+          resolvedMcp = await resolveProjectMcpServers(
+            projectMeta.userId,
+            projectMeta.enabledMcpIds,
+          );
+        } catch (error) {
+          console.error("Failed to resolve project MCP servers:", error);
+          resolvedMcp = [];
+        }
+      }
+
       const fastPath = !needsFullStackPlan(event.data.value, earlierFiles);
       const { network } = createMultiAgentNetwork({
         model: agentModel,
@@ -471,6 +510,7 @@ export const codeAgentFunction = inngest.createFunction(
           createOrUpdateFiles: createOrUpdateFilesTool,
           readFiles: readFilesTool,
         },
+        mcpServers: resolvedMcp.map((entry) => entry.server),
         fastPath,
         onThought: async (line) => {
           await step.run("think", () => appendThinkingLog(thinkingMessage.id, line)).catch(() => {});
@@ -500,11 +540,43 @@ export const codeAgentFunction = inngest.createFunction(
         // Starts empty: the real actions (files written, commands run, the
         // model's own words) are appended as they happen.
         await addThinkingStep(thinkingMessage.id, `Working with ${modelName}`);
+
+        const extSummaryParts: string[] = [];
+        if (skillsMeta.skillCount > 0) {
+          extSummaryParts.push(`${skillsMeta.skillCount} skill${skillsMeta.skillCount === 1 ? "" : "s"}`);
+        }
+        if (resolvedMcp.length > 0) {
+          const mcpNames = resolvedMcp.map((entry) => entry.displayName).join(", ");
+          extSummaryParts.push(
+            `${resolvedMcp.length} MCP server${resolvedMcp.length === 1 ? "" : "s"} (${mcpNames})`,
+          );
+        }
+        if (extSummaryParts.length > 0) {
+          await appendThinkingLog(
+            thinkingMessage.id,
+            `Active extensions: ${extSummaryParts.join(", ")}`,
+          );
+        }
       });
 
       // Run the agent network - this is the long-running operation
       console.log("Starting agent network run with input:", event.data.value.substring(0, 100));
-      const result = await network.run(agentInput);
+      const result = await (async () => {
+        try {
+          return await network.run(agentInput);
+        } finally {
+          for (const agent of network.agents.values()) {
+            const clients = (
+              agent as unknown as {
+                _mcpClients?: Array<{ close?: () => Promise<void> }>;
+              }
+            )._mcpClients;
+            if (Array.isArray(clients)) {
+              await Promise.allSettled(clients.map((client) => client?.close?.()));
+            }
+          }
+        }
+      })();
 
       // Complete the active generation phase step before verification / repair steps start.
       await step.run("complete-generation", async () => {

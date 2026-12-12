@@ -4,7 +4,14 @@ import { attachmentProblem, attachmentsSchema } from "@/lib/attachments";
 import { inngest } from "@/inngest/client";
 import { prisma } from "@/lib/db";
 import { deleteNeonDatabase } from "@/lib/managed-backend";
+import { validateOwnerExtensions } from "@/lib/mcp-client";
+import { MAX_PROJECT_MCP_SERVERS } from "@/lib/mcp-validation";
 import { requireFragmentAccess, requireProjectAccess } from "@/lib/project-access";
+import {
+    CUSTOM_SKILL_PREFIX,
+    MAX_PROJECT_SKILLS,
+    isBuiltInSkillId,
+} from "@/lib/skills-catalog";
 import { protectedProcedure, createTRPCRouter } from "@/trpc/init";
 import { z } from "zod"
 import { TRPCError } from "@trpc/server";
@@ -70,6 +77,8 @@ export const projectsRouter = createTRPCRouter({
                 effort: z.enum(EFFORTS).optional(),
                 designPreset: z.enum(DESIGN_PRESET_IDS).optional(),
                 attachments: attachmentsSchema.optional(),
+                enabledSkills: z.array(z.string().min(1)).max(MAX_PROJECT_SKILLS).optional(),
+                enabledMcpIds: z.array(z.string().min(1)).max(MAX_PROJECT_MCP_SERVERS).optional(),
             }),
         )
         .mutation(async ({ input ,ctx}) => {
@@ -99,12 +108,34 @@ export const projectsRouter = createTRPCRouter({
                 ? input.value.substring(0, 50) + "..."
                 : input.value;
 
+            const requestedSkills = input.enabledSkills ?? [];
+            const requestedMcpIds = input.enabledMcpIds ?? [];
+            let enabledSkills: string[] = [];
+            let enabledMcpIds: string[] = [];
+            if (requestedSkills.length > 0 || requestedMcpIds.length > 0) {
+                const validatedExtensions = await validateOwnerExtensions(
+                    ctx.auth.userId,
+                    requestedSkills,
+                    requestedMcpIds,
+                );
+                if (!validatedExtensions.ok) {
+                    throw new TRPCError({
+                        code: "BAD_REQUEST",
+                        message: validatedExtensions.error,
+                    });
+                }
+                enabledSkills = validatedExtensions.enabledSkills;
+                enabledMcpIds = validatedExtensions.enabledMcpIds;
+            }
+
             const createdProject = await prisma.project.create({
                 data: {
                     userId:ctx.auth.userId,
                     name: projectName,
                     model: selectedModel,
                     designPreset: input.designPreset,
+                    enabledSkills,
+                    enabledMcpIds,
                     messages: {
                         create: {
                             content: input.value,
@@ -276,6 +307,27 @@ export const projectsRouter = createTRPCRouter({
             const base = existing.name.replace(/\s*\(copy\)$/, "").trim();
             const copyName = `${base.slice(0, 72)} (copy)`;
 
+            // Keep built-in skills and only custom skills owned by the duplicating user; never copy MCP servers or tokens.
+            const rawSkills = [...new Set(existing.enabledSkills ?? [])].slice(0, MAX_PROJECT_SKILLS);
+            const customIds = rawSkills
+                .filter((id) => id.startsWith(CUSTOM_SKILL_PREFIX))
+                .map((id) => id.slice(CUSTOM_SKILL_PREFIX.length))
+                .filter(Boolean);
+            const ownedCustomSet = new Set<string>();
+            if (customIds.length > 0) {
+                const owned = await prisma.userSkill.findMany({
+                    where: { userId: ctx.auth.userId, id: { in: customIds } },
+                    select: { id: true },
+                });
+                for (const row of owned) ownedCustomSet.add(row.id);
+            }
+            const safeCopiedSkills = rawSkills.filter(
+                (id) =>
+                    isBuiltInSkillId(id) ||
+                    (id.startsWith(CUSTOM_SKILL_PREFIX) &&
+                        ownedCustomSet.has(id.slice(CUSTOM_SKILL_PREFIX.length))),
+            );
+
             // Duplicated projects start fresh without copying linked GitHub/Vercel integrations, managed databases, or encrypted tokens.
             const createdCopy = await prisma.project.create({
                 data: {
@@ -283,6 +335,8 @@ export const projectsRouter = createTRPCRouter({
                     name: copyName,
                     model: existing.model,
                     designPreset: existing.designPreset,
+                    enabledSkills: safeCopiedSkills,
+                    enabledMcpIds: [],
                     backendMode: "SQLITE",
                     managedDbRef: null,
                     authEnabled: false,

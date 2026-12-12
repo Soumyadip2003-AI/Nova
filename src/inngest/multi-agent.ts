@@ -4,6 +4,7 @@ import {
   createAgent,
   createNetwork,
   createState,
+  type MCP,
   type Message,
   type Network,
   type NetworkRun,
@@ -47,6 +48,7 @@ export interface CreateMultiAgentNetworkOptions {
   model: NonNullable<Agent.Constructor<MultiAgentState>["model"]>;
   baseSystemPrompt: string;
   tools: MultiAgentTools;
+  mcpServers?: MCP.Server[];
   fastPath: boolean;
   onThought: (line: string) => Promise<void>;
   onPhaseChange: (role: AgentRole) => Promise<void>;
@@ -75,7 +77,7 @@ Ignore the <task_summary> output instruction in the base prompt for this phase â
 
 Responsibilities:
 1. For existing projects, inspect relevant files first with readFiles (e.g. "/home/user/package.json", "/home/user/app/page.tsx", "/home/user/lib/db.ts") before planning. For brand-new builds, inspect "/home/user/package.json" only if needed or plan directly.
-2. Do NOT create or modify any files and do NOT run terminal commands.
+2. Do NOT create or modify any files and do NOT run terminal commands. If external MCP tools are attached, you may call them to look up live docs or external context while still writing no files in Phase 1.
 3. Decide whether the app requires a backend (database, Route Handlers under app/api/**, Server Actions, or auth/sessions). If a <backend_blueprint> block is present in your system prompt, follow its database and auth stack (e.g. Neon Postgres or Supabase) instead of SQLite; otherwise use SQLite with better-sqlite3. Pure landing pages, portfolios, marketing pages, or client-only tools set needs_backend: false. Apps with persistent records, CRUD, accounts, bookings, saved dashboards, or API routes set needs_backend: true.
 4. Plan clean tables, API routes with HTTP methods and JSON contracts, App Router pages, and extra npm packages matching <backend_blueprint> if present (omit pre-installed Shadcn/Radix/lucide-react/Tailwind packages).
 
@@ -100,7 +102,7 @@ Responsibilities:
 2. When using SQLite or Neon Postgres, keep a single database module at "lib/db.ts" (never create duplicates like src/lib/db.ts or app/lib/db.ts) using "import \\"server-only\\";", CREATE TABLE IF NOT EXISTS, parameterized queries only, and clean exported TypeScript types. When using Supabase, create "lib/supabase/client.ts", "lib/supabase/server.ts", and "supabase/schema.sql" as instructed by <backend_blueprint>.
 3. Implement all planned API Route Handlers ("app/api/**/route.ts") and/or Server Actions with "export const runtime = \\"nodejs\\";" and "export const dynamic = \\"force-dynamic\\";", Zod validation returning 400 on invalid input, 404 when missing, and scrypt + httpOnly cookie auth only if planned.
 4. Do NOT build UI pages or components ("app/page.tsx", visual components) â€” leave all UI work to Phase 3.
-5. Verify each GET route with terminal (e.g. curl -s http://localhost:3000/api/...) and fix any errors before finishing.
+5. Verify each GET route with terminal (e.g. curl -s http://localhost:3000/api/...) and fix any errors before finishing. If external MCP tools are attached, you may call them to look up live docs or external context, while still writing all app code with createOrUpdateFiles.
 
 Required final output (emit once all backend files and checks are complete):
 <backend_done>
@@ -116,7 +118,7 @@ Responsibilities:
 1. Follow the design system preset, Modern React 19 / Next.js 15 & Responsive UI rules, and any <architecture_plan> in context.
 2. When a backend was implemented in Phase 2 (see <backend_done> or existing app/api/** and lib/db.ts), wire every interactive view, form, filter, mutation, and detail route strictly to those exact API endpoints and JSON shapes. Never import "lib/db.ts" from "use client" files. Implement real loading, empty, and error states and refresh after mutations.
 3. Split UI cleanly into modular components under "app/" and complete every planned App Router page with mobile-first responsiveness (390px+), tabular-nums on numeric columns/KPIs, and React 19 compatibility.
-4. Install any needed UI-only npm packages via terminal before importing them (never re-install Shadcn/Radix/lucide-react/Tailwind).
+4. Install any needed UI-only npm packages via terminal before importing them (never re-install Shadcn/Radix/lucide-react/Tailwind). If external MCP tools are attached, you may call them to look up live docs or external context, while still writing all app code with createOrUpdateFiles.
 5. Once ALL tool calls and files are 100% complete, finish with <task_summary>...</task_summary> as instructed above.
 `.trim();
 
@@ -429,7 +431,8 @@ function ensureUserTurnAfterAssistant(
 export function createMultiAgentNetwork(
   opts: CreateMultiAgentNetworkOptions,
 ): MultiAgentNetworkBundle {
-  const { model, baseSystemPrompt, tools, fastPath, onThought, onPhaseChange } = opts;
+  const { model, baseSystemPrompt, tools, mcpServers, fastPath, onThought, onPhaseChange } = opts;
+  const mcpConfig = mcpServers?.length ? { mcpServers } : {};
 
   const architectAgent = createAgent<MultiAgentState>({
     name: ARCHITECT_AGENT_NAME,
@@ -437,6 +440,7 @@ export function createMultiAgentNetwork(
     system: `${baseSystemPrompt}\n\n${ARCHITECT_ROLE_PROMPT}`,
     model,
     tools: [tools.readFiles],
+    ...mcpConfig,
     lifecycle: {
       onResponse: async ({ result, network }) => {
         const text = assistantTextContent(result);
@@ -480,6 +484,7 @@ export function createMultiAgentNetwork(
     },
     model,
     tools: [tools.terminal, tools.createOrUpdateFiles, tools.readFiles],
+    ...mcpConfig,
     lifecycle: {
       onStart: async ({ prompt, history }) => ({
         prompt,
@@ -530,6 +535,7 @@ export function createMultiAgentNetwork(
     },
     model,
     tools: [tools.terminal, tools.createOrUpdateFiles, tools.readFiles],
+    ...mcpConfig,
     lifecycle: {
       onStart: async ({ prompt, history }) => ({
         prompt,

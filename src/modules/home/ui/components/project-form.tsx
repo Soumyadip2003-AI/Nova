@@ -20,6 +20,7 @@ import { format } from "date-fns";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { EffortSelector, ModelSelector, useEffort } from "@/components/model-selector";
 import { DesignPresetSelector, type DesignPresetValue } from "@/components/design-preset-selector";
+import { SkillsPicker } from "@/components/skills-picker";
 import { AttachButton, AttachmentTray, useAttachments } from "@/components/attachments";
 import { getDefaultModel } from "@/lib/models";
 import type { DesignPresetId } from "@/lib/design-presets";
@@ -52,6 +53,8 @@ export const ProjectForm = () => {
     const [selectedModel, setSelectedModel] = useState<string>(() => getDefaultModel(false));
     const [effort, setEffort] = useEffort();
     const [selectedPreset, setSelectedPreset] = useState<DesignPresetValue>("auto");
+    const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+    const [selectedMcpIds, setSelectedMcpIds] = useState<string[]>([]);
     const references = useAttachments();
 
     // Update default model when plan status changes
@@ -128,6 +131,8 @@ export const ProjectForm = () => {
             effort,
             designPreset: selectedPreset === "auto" ? undefined : selectedPreset,
             attachments: references.attachments.length ? references.attachments : undefined,
+            enabledSkills: selectedSkills.length ? selectedSkills : undefined,
+            enabledMcpIds: selectedMcpIds.length ? selectedMcpIds : undefined,
         });
 
         // Wait for the mutation to complete and get the project ID
@@ -207,6 +212,13 @@ export const ProjectForm = () => {
                             <DesignPresetSelector
                                 value={selectedPreset}
                                 onChange={setSelectedPreset}
+                                disabled={isSubmitting}
+                            />
+                            <SkillsPicker
+                                selectedSkills={selectedSkills}
+                                onChangeSkills={setSelectedSkills}
+                                selectedMcpIds={selectedMcpIds}
+                                onChangeMcpIds={setSelectedMcpIds}
                                 disabled={isSubmitting}
                             />
                             {isSignedIn && (
