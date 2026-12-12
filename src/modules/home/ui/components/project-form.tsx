@@ -18,7 +18,7 @@ import { useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { format } from "date-fns";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { EffortSelector, ModelSelector, useEffort } from "@/components/model-selector";
+import { ModelSelector, useEffort } from "@/components/model-selector";
 import { DesignPresetSelector, type DesignPresetValue } from "@/components/design-preset-selector";
 import { SkillsPicker } from "@/components/skills-picker";
 import { AttachButton, AttachmentTray, useAttachments } from "@/components/attachments";
@@ -225,14 +225,8 @@ export const ProjectForm = () => {
                                 <ModelSelector
                                     value={selectedModel}
                                     onChange={setSelectedModel}
-                                    disabled={isSubmitting}
-                                />
-                            )}
-                            {isSignedIn && (
-                                <EffortSelector
-                                    model={selectedModel}
-                                    value={effort}
-                                    onChange={setEffort}
+                                    effort={effort}
+                                    onEffortChange={setEffort}
                                     disabled={isSubmitting}
                                 />
                             )}

@@ -16,7 +16,7 @@ import { Form, FormField } from "@/components/ui/form";
 import { Usage } from "./usage";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useRouter } from "next/navigation";
-import { EffortSelector, ModelSelector, useEffort } from "@/components/model-selector";
+import { ModelSelector, useEffort } from "@/components/model-selector";
 import { AttachButton, AttachmentTray, useAttachments } from "@/components/attachments";
 import { PickedElementChip, formatPromptWithTarget, type PickedElement } from "./element-picker";
 import { ProjectSettingsDialog, type ProjectSettingsTab } from "./project-settings-dialog";
@@ -597,13 +597,9 @@ export const MessageForm = ({
                         <ModelSelector
                             value={project.model || "gpt-4o-mini"}
                             onChange={(model) => updateModel.mutate({ id: projectId, model })}
+                            effort={effort}
+                            onEffortChange={setEffort}
                             disabled={updateModel.isPending || isThinking || readOnly}
-                        />
-                        <EffortSelector
-                            model={project.model || "gpt-4o-mini"}
-                            value={effort}
-                            onChange={setEffort}
-                            disabled={isThinking || readOnly}
                         />
                         {/* Shown only when this row has room for it: sized by the viewport, it
                             squeezed into a column and ran under the Send/Stop button in the narrow chat panel. */}
