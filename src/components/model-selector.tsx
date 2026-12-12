@@ -1,49 +1,135 @@
 "use client";
 
+import Link from "next/link";
 import { useAuth } from "@clerk/nextjs";
 import { useQuery } from "@tanstack/react-query";
-import { CrownIcon, CpuIcon, BrainIcon, ZapIcon } from "lucide-react";
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Fragment, useEffect, useState } from "react";
-import { AI_MODELS, DEFAULT_EFFORT, EFFORTS, EFFORT_LABELS, supportsEffort, type Effort, type ModelId, type ModelInfo, type ModelProvider } from "@/lib/models";
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  GaugeIcon,
+  InfoIcon,
+  LockIcon,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuPortal,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  AI_MODELS,
+  DEFAULT_EFFORT,
+  EFFORTS,
+  EFFORT_LABELS,
+  supportsEffort,
+  type Effort,
+  type ModelId,
+  type ModelInfo,
+  type ModelProvider,
+} from "@/lib/models";
 import { cn } from "@/lib/utils";
 import { useTRPC } from "@/trpc/client";
 
 interface Props {
   value: string;
   onChange: (value: string) => void;
+  effort?: Effort;
+  onEffortChange?: (value: Effort) => void;
   disabled?: boolean;
   className?: string;
   /** Lets a visible <label htmlFor> name the trigger. */
   id?: string;
 }
 
-const MODEL_ICONS: Record<string, React.ReactNode> = {
-  standard: <CpuIcon className="size-3.5" aria-hidden />,
-  reasoning: <BrainIcon className="size-3.5" aria-hidden />,
-  flagship: <ZapIcon className="size-3.5" aria-hidden />,
-};
+const NEW_MODEL_IDS = new Set<string>(["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-luna"]);
+const EFFORT_KEY = "nova-effort";
+const EFFORT_EVENT = "nova-effort-change";
 
-const groupLabel = "flex items-center gap-1.5 text-xs font-medium text-muted-foreground";
+function ProviderIcon({ provider, className }: { provider: ModelProvider; className?: string }) {
+  if (provider === "google") {
+    return (
+      <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0", className)} aria-hidden="true">
+        <defs>
+          <linearGradient id="nova-gemini-star" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#FBBC05" />
+            <stop offset="35%" stopColor="#EA4335" />
+            <stop offset="70%" stopColor="#4285F4" />
+            <stop offset="100%" stopColor="#34A853" />
+          </linearGradient>
+        </defs>
+        <path
+          fill="url(#nova-gemini-star)"
+          d="M12 2c.7 5.2 4.8 9.3 10 10-5.2.7-9.3 4.8-10 10-.7-5.2-4.8-9.3-10-10 5.2-.7 9.3-4.8 10-10Z"
+        />
+      </svg>
+    );
+  }
+  if (provider === "anthropic") {
+    return (
+      <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0 text-[#D97757]", className)} aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M12 2l1.1 7.2L19.1 5l-4.2 6L22 12l-7.1 1 4.2 6-6-4.2L12 22l-1.1-7.2L4.9 19l4.2-6L2 12l7.1-1-4.2-6 6 4.2L12 2Z"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 24 24" className={cn("size-4 shrink-0 text-foreground", className)} aria-hidden="true">
+      <path
+        fill="currentColor"
+        d="M19.8 10.2a4.9 4.9 0 0 0-.4-4 5 5 0 0 0-5.4-2.4A4.9 4.9 0 0 0 10.3 2a5 5 0 0 0-4.8 3.5 4.9 4.9 0 0 0-3.3 2.4 5 5 0 0 0 .6 5.8 4.9 4.9 0 0 0 .4 4 5 5 0 0 0 5.4 2.4 4.9 4.9 0 0 0 3.7 1.8 5 5 0 0 0 4.8-3.5 4.9 4.9 0 0 0 3.3-2.4 5 5 0 0 0-.6-5.8ZM12.3 20.5a3.7 3.7 0 0 1-2.4-.9l.1-.1 4-2.3a.6.6 0 0 0 .3-.5v-5.6l1.7 1v4.7a3.7 3.7 0 0 1-3.7 3.7Zm-8-3.4a3.7 3.7 0 0 1-.4-2.5l.1.1 4 2.3a.6.6 0 0 0 .6 0l4.8-2.8v2l-4 2.3a3.7 3.7 0 0 1-5.1-1.4Zm-1-8.6a3.7 3.7 0 0 1 1.9-1.6v4.8a.6.6 0 0 0 .3.5l4.8 2.8-1.7 1-4-2.3a3.7 3.7 0 0 1-1.3-5.2Zm13.8 3.2-4.8-2.8 1.7-1 4 2.3a3.7 3.7 0 0 1-.6 6.7V12a.6.6 0 0 0-.3-.5Zm1.7-2.5-.1-.1-4-2.3a.6.6 0 0 0-.6 0L9.3 9.6v-2l4-2.3a3.7 3.7 0 0 1 5.5 3.9Zm-10.6 3.5-1.7-1V7a3.7 3.7 0 0 1 6.1-2.8l-.1.1-4 2.3a.6.6 0 0 0-.3.5v5.6Zm.9-2L12 9l2.9 1.7v3.4L12 15.8l-2.9-1.7v-3.4Z"
+      />
+    </svg>
+  );
+}
 
-const PROVIDER_GROUPS: { id: ModelProvider; label: string }[] = [
-  { id: "openai", label: "OpenAI" },
-  { id: "anthropic", label: "Anthropic" },
-  { id: "google", label: "Google" },
-];
+/** The chosen effort, remembered in this browser and synced across workspace controls. */
+export function useEffort() {
+  const [effort, setEffort] = useState<Effort>(DEFAULT_EFFORT);
+  useEffect(() => {
+    const sync = () => {
+      try {
+        const saved = localStorage.getItem(EFFORT_KEY);
+        if (saved && (EFFORTS as readonly string[]).includes(saved)) setEffort(saved as Effort);
+      } catch {}
+    };
+    sync();
+    window.addEventListener(EFFORT_EVENT, sync);
+    return () => window.removeEventListener(EFFORT_EVENT, sync);
+  }, []);
+  const choose = (next: Effort) => {
+    setEffort(next);
+    try {
+      localStorage.setItem(EFFORT_KEY, next);
+      window.dispatchEvent(new Event(EFFORT_EVENT));
+    } catch {}
+  };
+  return [effort, choose] as const;
+}
 
-export const ModelSelector = ({ value, onChange, disabled, className, id }: Props) => {
+export const ModelSelector = ({
+  value,
+  onChange,
+  effort: controlledEffort,
+  onEffortChange,
+  disabled,
+  className,
+  id,
+}: Props) => {
   const trpc = useTRPC();
   const { isSignedIn } = useAuth();
+  const [storedEffort, setStoredEffort] = useEffort();
+  const activeEffort = controlledEffort ?? storedEffort;
+  const setEffort = onEffortChange ?? setStoredEffort;
+
   // Usage is per user: never ask for it before Clerk confirms a signed-in user.
   const { data: usage } = useQuery({
     ...trpc.usage.status.queryOptions(),
@@ -55,141 +141,208 @@ export const ModelSelector = ({ value, onChange, disabled, className, id }: Prop
   });
 
   const isPro = usage?.plan === "PRO";
-  // Everyone sees every model from configured providers; Free users see Pro models
-  // locked, so they know what Pro unlocks. While loading, show only OpenAI models.
   const availableModels: ModelInfo[] = Object.values(AI_MODELS).filter((m) =>
     providers ? providers[m.provider] : m.provider === "openai"
   );
-  const item = (model: ModelInfo) => {
-    const locked = !isPro && model.tier === "pro";
+
+  // Order flagship / newest models first so the dropdown matches modern studio pickers.
+  const orderedModels = [...availableModels].sort((a, b) => {
+    const rank = (m: ModelInfo) => {
+      if (m.id === "gpt-6.2-astra") return 0;
+      if (m.id === "gpt-6.2-sol") return 1;
+      if (m.id === "gpt-5.1") return 2;
+      if (m.provider === "google") return 3;
+      if (m.provider === "anthropic") return 4;
+      if (m.id === "gpt-6.1-terra") return 5;
+      if (m.id === "gpt-6-luna") return 6;
+      if (m.id === "gpt-4o") return 7;
+      if (m.id === "gpt-4o-mini") return 8;
+      return 9;
+    };
+    return rank(a) - rank(b);
+  });
+
+  const currentModel = AI_MODELS[value as ModelId];
+  const currentHasEffort = currentModel ? supportsEffort(currentModel.id) : false;
+
+  const renderRowBody = (model: ModelInfo, isActive: boolean, locked: boolean) => {
+    const hasEffort = supportsEffort(model.id);
+    const isNew = NEW_MODEL_IDS.has(model.id);
+    const effortText = hasEffort
+      ? EFFORT_LABELS[isActive ? activeEffort : DEFAULT_EFFORT]
+      : null;
+
     return (
-      <SelectItem key={model.id} value={model.id} disabled={locked} className="rounded-xl">
-        <span className="flex items-center gap-2">
-          <span>{model.name}</span>
-          {model.tier === "pro" && (
-            <span className="flex items-center gap-1 rounded-full bg-accent px-1.5 py-px text-[11px] font-bold text-accent-foreground">
-              <CrownIcon className="size-3" aria-hidden />
-              {locked ? "Pro only" : "Pro"}
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <ProviderIcon provider={model.provider} />
+        <span className="truncate font-medium text-foreground">{model.name}</span>
+        {effortText && (
+          <span className="shrink-0 text-muted-foreground">{effortText}</span>
+        )}
+        {isNew && !locked && (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            New
+            <span title={model.description} className="inline-flex">
+              <InfoIcon className="size-3 opacity-75" aria-hidden="true" />
             </span>
-          )}
-        </span>
-      </SelectItem>
+          </span>
+        )}
+        {!isNew && !locked && (
+          <span
+            title={model.description}
+            className="inline-flex shrink-0 text-muted-foreground/70"
+          >
+            <InfoIcon className="size-3.5" aria-hidden="true" />
+          </span>
+        )}
+        {locked && (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+            <LockIcon className="size-2.5" aria-hidden="true" />
+            Pro
+          </span>
+        )}
+      </span>
     );
   };
 
-  // Group models by provider
-  const visibleGroups = PROVIDER_GROUPS.map((group) => ({
-    ...group,
-    models: availableModels.filter((m) => m.provider === group.id),
-  })).filter((group) => group.models.length > 0);
-
-  // Get current model info for display
-  const currentModel = AI_MODELS[value as ModelId];
-
   return (
-    // Inside a <form>, Radix's hidden native select can report "" (e.g. on
-    // autofill or reset), which blanked the label; an empty choice is never valid.
-    <Select value={value} onValueChange={(next) => next && onChange(next)} disabled={disabled}>
-      <SelectTrigger
-        id={id}
-        aria-label={id ? undefined : "AI model"}
-        size="sm"
-        className={cn(
-          "h-8 gap-1.5 rounded-full border-0 bg-muted px-3 text-[13px] font-medium text-foreground shadow-none",
-          "hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
-          className
-        )}
-      >
-        <SelectValue placeholder={<span className="flex items-center gap-1.5">
-            {currentModel && MODEL_ICONS[currentModel.category]}
-            <span>{currentModel?.name || "Choose a model"}</span>
-          </span>}>
-          <span className="flex items-center gap-1.5">
-            {currentModel && MODEL_ICONS[currentModel.category]}
-            <span>{currentModel?.name || "Select model"}</span>
-            {currentModel?.tier === "pro" && (
-              <span className="rounded-full bg-accent px-1.5 text-[11px] font-bold text-accent-foreground">Pro</span>
-            )}
-          </span>
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent align="start" className="rounded-2xl border border-border">
-        {visibleGroups.map((group, index) => (
-          <Fragment key={group.id}>
-            {index > 0 && <SelectSeparator />}
-            <SelectGroup>
-              <SelectLabel className={groupLabel}>
-                {group.label}
-              </SelectLabel>
-              {group.models.map(item)}
-            </SelectGroup>
-          </Fragment>
-        ))}
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild disabled={disabled}>
+        <button
+          id={id}
+          type="button"
+          disabled={disabled}
+          aria-label={id ? undefined : "AI model"}
+          className={cn(
+            "inline-flex h-8 max-w-full items-center gap-1.5 rounded-full bg-muted px-3 text-[13px] font-medium text-foreground transition-colors",
+            "hover:bg-muted/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+            className
+          )}
+        >
+          {currentModel && <ProviderIcon provider={currentModel.provider} className="size-3.5" />}
+          <span className="truncate">{currentModel?.name || "Choose model"}</span>
+          {currentHasEffort && (
+            <span className="shrink-0 text-xs font-normal text-muted-foreground">
+              {EFFORT_LABELS[activeEffort]}
+            </span>
+          )}
+          <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
 
-        {!isPro && (
-          <>
-            <SelectSeparator />
-            <div className="px-2 py-1.5">
-              <p className="flex items-center gap-1 text-xs text-muted-foreground">
-                <CrownIcon className="size-3" aria-hidden />
-                Upgrade to Pro to unlock the locked models
-              </p>
-            </div>
-          </>
-        )}
-      </SelectContent>
-    </Select>
+      <DropdownMenuContent
+        align="start"
+        collisionPadding={16}
+        className="w-[320px] max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-popover p-1.5 shadow-float"
+      >
+        <p className="px-2.5 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">
+          Model
+        </p>
+
+        <div className="max-h-[min(360px,calc(var(--radix-dropdown-menu-content-available-height)-84px))] overflow-y-auto">
+          {orderedModels.map((model) => {
+            const isActive = value === model.id;
+            const locked = !isPro && model.tier === "pro";
+
+            if (supportsEffort(model.id) && !locked) {
+              return (
+                <DropdownMenuSub key={model.id}>
+                  <DropdownMenuSubTrigger
+                    onClick={() => onChange(model.id)}
+                    className={cn(
+                      "cursor-pointer gap-2 rounded-xl px-2.5 py-2 text-[13.5px]",
+                      isActive && "bg-muted/70"
+                    )}
+                  >
+                    {renderRowBody(model, isActive, false)}
+                    {isActive && (
+                      <CheckIcon className="mr-0.5 size-3.5 shrink-0 text-foreground" aria-hidden="true" />
+                    )}
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuPortal>
+                    <DropdownMenuSubContent
+                      collisionPadding={12}
+                      className="w-44 rounded-2xl border border-border bg-popover p-1.5 shadow-float"
+                    >
+                      <p className="px-2.5 pt-1 pb-1 text-[11px] font-medium text-muted-foreground">
+                        Thinking effort
+                      </p>
+                      {EFFORTS.map((level) => {
+                        const selected = isActive && activeEffort === level;
+                        return (
+                          <DropdownMenuItem
+                            key={level}
+                            onSelect={() => {
+                              onChange(model.id);
+                              setEffort(level);
+                            }}
+                            className="cursor-pointer justify-between rounded-xl px-2.5 py-2 text-[13px]"
+                          >
+                            <span>{EFFORT_LABELS[level]}</span>
+                            {selected && (
+                              <CheckIcon className="size-3.5 text-foreground" aria-hidden="true" />
+                            )}
+                          </DropdownMenuItem>
+                        );
+                      })}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuPortal>
+                </DropdownMenuSub>
+              );
+            }
+
+            return (
+              <DropdownMenuItem
+                key={model.id}
+                disabled={locked}
+                onSelect={() => onChange(model.id)}
+                className={cn(
+                  "cursor-pointer justify-between gap-2 rounded-xl px-2.5 py-2 text-[13.5px]",
+                  isActive && "bg-muted/70"
+                )}
+              >
+                {renderRowBody(model, isActive, locked)}
+                {isActive && (
+                  <CheckIcon className="size-4 shrink-0 text-foreground" aria-hidden="true" />
+                )}
+              </DropdownMenuItem>
+            );
+          })}
+        </div>
+
+        <DropdownMenuSeparator className="my-1.5" />
+
+        <DropdownMenuItem asChild className="cursor-pointer justify-between rounded-xl px-2.5 py-2 text-[13.5px]">
+          <Link href="/pricing">
+            <span className="flex items-center gap-2.5 font-medium text-foreground">
+              <GaugeIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+              <span>View Usage</span>
+            </span>
+            <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              {usage && (
+                <span className="font-mono tabular-nums">
+                  {usage.remainingPoints} left
+                </span>
+              )}
+              <ChevronRightIcon className="size-3.5" aria-hidden="true" />
+            </span>
+          </Link>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };
 
-const EFFORT_KEY = "nova-effort";
-
-/** The chosen effort, remembered in this browser so it carries from home to a project. */
-export function useEffort() {
-  const [effort, setEffort] = useState<Effort>(DEFAULT_EFFORT);
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(EFFORT_KEY);
-      if (saved && (EFFORTS as readonly string[]).includes(saved)) setEffort(saved as Effort);
-    } catch {}
-  }, []);
-  const choose = (next: Effort) => {
-    setEffort(next);
-    try { localStorage.setItem(EFFORT_KEY, next); } catch {}
-  };
-  return [effort, choose] as const;
-}
-
-/** How hard the model thinks. Shown only for models that accept a choice. */
-export const EffortSelector = ({ model, value, onChange, disabled }: {
+/**
+ * Kept as a no-op export for backwards compatibility; effort is now chosen
+ * directly inside ModelSelector's submenu.
+ */
+export const EffortSelector = (_props: {
   model: string;
   value: Effort;
   onChange: (value: Effort) => void;
   disabled?: boolean;
 }) => {
-  if (!supportsEffort(model)) return null;
-  return (
-    <Select value={value} onValueChange={(next) => next && onChange(next as Effort)} disabled={disabled}>
-      <SelectTrigger
-        aria-label="Effort"
-        size="sm"
-        className="h-8 gap-1.5 rounded-full border-0 bg-muted px-3 text-[13px] font-medium text-foreground shadow-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <SelectValue>
-          <span className="flex items-center gap-1.5">
-            <BrainIcon className="size-3.5" aria-hidden />
-            {EFFORT_LABELS[value]} effort
-          </span>
-        </SelectValue>
-      </SelectTrigger>
-      <SelectContent align="start" className="rounded-2xl border border-border">
-        <SelectGroup>
-          <SelectLabel className={groupLabel}>Higher effort thinks longer and takes more time</SelectLabel>
-          {EFFORTS.map((e) => (
-            <SelectItem key={e} value={e} className="rounded-xl">{EFFORT_LABELS[e]}</SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
-  );
+  void _props;
+  return null;
 };
