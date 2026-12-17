@@ -71,7 +71,7 @@ jobs:
           DATABASE_URL: postgresql://nova:nova_ci_password@127.0.0.1:5432/nova_ci
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2ktcGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA==
           CLERK_SECRET_KEY: sk_test_ci_placeholder
-          NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
@@ -83,4 +83,4 @@ jobs:
           DATABASE_URL: postgresql://nova:nova_ci_password@127.0.0.1:5432/nova_ci
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2ktcGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA==
           CLERK_SECRET_KEY: sk_test_ci_placeholder
-          NEXT_PUBLIC_APP_URL: http://127.0.0.1:3000
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
