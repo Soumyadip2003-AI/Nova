@@ -11,6 +11,7 @@ const isPublicRoute = createRouteMatcher([
   "/privacy",
   "/robots.txt",
   "/sitemap.xml",
+  "/api/health",
   "/api/inngest(.*)",
   "/api/webhooks(.*)",
   // Model pass-through: authenticated by the caller's own OpenAI key.

@@ -1,10 +1,12 @@
 import { auth } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { isDebugRouteEnabled } from "@/lib/debug-guard";
+import { reportError } from "@/lib/logger";
 
 export async function GET() {
     try {
-        if (process.env.NODE_ENV === "production") {
+        if (!isDebugRouteEnabled()) {
             return NextResponse.json({ error: "Not found" }, { status: 404 });
         }
 
@@ -32,11 +34,10 @@ export async function GET() {
             message: "Database connection working"
         });
     } catch (error) {
-        console.error("Test usage error:", error);
+        await reportError("debug.test_usage_failed", error, { service: "debug", operation: "test_usage" });
         return NextResponse.json({
             success: false,
-            error: error instanceof Error ? error.message : "Unknown error",
-            stack: error instanceof Error ? error.stack : undefined,
+            error: "Database check failed",
         }, { status: 500 });
     }
 }

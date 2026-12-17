@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/db';
+import { isDebugRouteEnabled } from '@/lib/debug-guard';
+import { reportError } from '@/lib/logger';
 
 interface DiagnosticsResult {
     timestamp: string;
@@ -17,7 +19,7 @@ interface DiagnosticsResult {
 }
 
 export async function GET() {
-    if (process.env.NODE_ENV === "production") {
+    if (!isDebugRouteEnabled()) {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
@@ -41,8 +43,9 @@ export async function GET() {
         diagnostics.database.messageCount = messageCount;
         diagnostics.status = 'OK';
     } catch (error: unknown) {
+        await reportError("debug.diagnostics_failed", error, { service: "database", operation: "diagnostics" });
         diagnostics.database.connected = false;
-        diagnostics.database.error = error instanceof Error ? error.message : String(error);
+        diagnostics.database.error = "Database connection failed";
         diagnostics.status = 'ERROR';
     }
 
