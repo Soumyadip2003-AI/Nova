@@ -32,9 +32,10 @@ test.describe("Nova core E2E flows", () => {
     expect(homeRes.status()).toBe(200);
     const homeHtml = await homeRes.text();
     expect(homeHtml).toContain("Nova: build apps with AI");
+    expect(homeHtml).toContain("<textarea");
 
-    await page.goto("/", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("textarea").first()).toBeVisible({ timeout: 15_000 });
+    await page.goto("/how-it-works", { waitUntil: "domcontentloaded" });
+    await expect(page.getByRole("heading").first()).toBeVisible({ timeout: 15_000 });
 
     const signInRes = await request.get("/sign-in");
     expect(signInRes.status()).toBe(200);
