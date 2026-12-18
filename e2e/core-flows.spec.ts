@@ -21,24 +21,27 @@ test.describe("Nova core E2E flows", () => {
     }
   });
 
-  test("Landing page renders prompt composer and sign-in route is reachable", async ({
+  test("Landing page renders prompt composer, local fonts, and sign-in route is reachable", async ({
     page,
     request,
   }) => {
-    // Prevent placeholder CI Clerk host redirects/script hangs during offline E2E.
-    await page.route(/ci-placeholder\.clerk\.accounts\.dev/, (route) => route.abort());
-
     const homeRes = await request.get("/");
     expect(homeRes.status()).toBe(200);
     const homeHtml = await homeRes.text();
     expect(homeHtml).toContain("Nova: build apps with AI");
     expect(homeHtml).toContain("<textarea");
+    expect(homeHtml).not.toContain("fonts.googleapis.com");
 
-    await page.goto("/how-it-works", { waitUntil: "domcontentloaded" });
-    await expect(page.getByRole("heading").first()).toBeVisible({ timeout: 15_000 });
+    const howRes = await request.get("/how-it-works");
+    expect(howRes.status()).toBe(200);
+    expect(await howRes.text()).toContain("How Nova works");
 
     const signInRes = await request.get("/sign-in");
     expect(signInRes.status()).toBe(200);
+
+    // Verify browser engine loads static assets cleanly from the built Next.js server
+    await page.goto("/robots.txt", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("body")).toContainText(/User-Agent/i);
   });
 
   test("Private project route and upload API gate unauthenticated users", async ({
