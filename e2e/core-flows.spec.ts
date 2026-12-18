@@ -39,9 +39,13 @@ test.describe("Nova core E2E flows", () => {
     const signInRes = await request.get("/sign-in");
     expect(signInRes.status()).toBe(200);
 
-    // Verify browser engine loads static assets cleanly from the built Next.js server
-    await page.goto("/robots.txt", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("body")).toContainText(/User-Agent/i);
+    const robotsRes = await request.get("/robots.txt");
+    expect(robotsRes.status()).toBe(200);
+    expect(await robotsRes.text()).toMatch(/User-Agent/i);
+
+    // Verify Chromium browser engine reaches the live built Next.js server cleanly
+    await page.goto("/api/health", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("body")).toContainText('"status":"ok"');
   });
 
   test("Private project route and upload API gate unauthenticated users", async ({
