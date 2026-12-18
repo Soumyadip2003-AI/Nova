@@ -1,6 +1,8 @@
 import { prisma } from "./db";
 import { auth } from "@clerk/nextjs/server";
 import { UserPlan, type Usage } from "@/generated/prisma";
+import { logger } from "./logger";
+import { withTimeoutAndRetry } from "./resilience";
 
 // Plan configuration
 const FREE_POINTS = 5;  // Match Clerk pricing page (5 monthly credits)
@@ -51,14 +53,28 @@ const ACTIVE_ITEM = new Set(["active", "past_due", "upcoming"]);
 async function clerkPro(userId: string): Promise<{ pro: boolean; periodEnd: Date | null } | null> {
     try {
         const { clerkClient } = await import("@clerk/nextjs/server");
-        const subscription = await (await clerkClient()).billing.getUserBillingSubscription(userId);
+        const subscription = await withTimeoutAndRetry(
+            async () => (await clerkClient()).billing.getUserBillingSubscription(userId),
+            {
+                service: "clerk",
+                operation: "getUserBillingSubscription",
+                timeoutMs: 5000,
+                retries: 1,
+                baseDelayMs: 200,
+            },
+        );
         const item = subscription.subscriptionItems.find((i) =>
             ACTIVE_ITEM.has(i.status) && /pro/i.test(`${i.plan?.slug ?? ""} ${i.plan?.name ?? ""}`));
         return { pro: !!item, periodEnd: item?.periodEnd ? new Date(item.periodEnd) : null };
     } catch (error) {
         // No subscription at all is a definite "not Pro".
         if ((error as { status?: number })?.status === 404) return { pro: false, periodEnd: null };
-        console.error(`Could not read the Clerk subscription of ${userId}:`, error);
+        logger.warn("clerk.subscription_lookup_failed", {
+            service: "clerk",
+            operation: "getUserBillingSubscription",
+            userId,
+            error,
+        });
         return null;
     }
 }

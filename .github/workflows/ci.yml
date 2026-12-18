@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (Lint, Typecheck, Tests, Migrations, Build, E2E)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: nova
+          POSTGRES_PASSWORD: nova_ci_password
+          POSTGRES_DB: nova_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U nova -d nova_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies (verifies Prisma generate works without DATABASE_URL)
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit and integration tests
+        run: npm run test:unit
+
+      - name: Validate and apply Prisma migrations
+        run: |
+          npx prisma validate
+          npx prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://nova:nova_ci_password@127.0.0.1:5432/nova_ci
+
+      - name: Reproducible production build (local fonts, no Google Fonts fetch)
+        run: npm run build
+        env:
+          CI: "1"
+          NEXT_TELEMETRY_DISABLED: "1"
+          DATABASE_URL: postgresql://nova:nova_ci_password@127.0.0.1:5432/nova_ci
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2ktcGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA==
+          CLERK_SECRET_KEY: sk_test_ci_placeholder
+          NEXT_PUBLIC_APP_URL: http://localhost:3000
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite
+        run: npm run test:e2e
+        env:
+          CI: "1"
+          DATABASE_URL: postgresql://nova:nova_ci_password@127.0.0.1:5432/nova_ci
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: pk_test_Y2ktcGxhY2Vob2xkZXIuY2xlcmsuYWNjb3VudHMuZGV2JA==
+          CLERK_SECRET_KEY: sk_test_ci_placeholder
+          NEXT_PUBLIC_APP_URL: http://localhost:3000

@@ -1,8 +1,9 @@
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
+import { isDebugRouteEnabled } from "@/lib/debug-guard";
 
 export async function GET() {
-    if (process.env.NODE_ENV === "production") {
+    if (!isDebugRouteEnabled()) {
         return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 

@@ -1,4 +1,5 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server'
+import { NextResponse, type NextFetchEvent, type NextRequest } from 'next/server'
 
 const isPublicRoute = createRouteMatcher([
   "/",
@@ -11,6 +12,7 @@ const isPublicRoute = createRouteMatcher([
   "/privacy",
   "/robots.txt",
   "/sitemap.xml",
+  "/api/health",
   "/api/inngest(.*)",
   "/api/webhooks(.*)",
   // Model pass-through: authenticated by the caller's own OpenAI key.
@@ -30,12 +32,20 @@ const isPrivatePage = createRouteMatcher([
   "/payment-success(.*)",
 ])
 
-export default clerkMiddleware(async (auth, req) => {
+const clerkHandler = clerkMiddleware(async (auth, req) => {
   const isApi = req.nextUrl.pathname.startsWith("/api/") || req.nextUrl.pathname.startsWith("/trpc")
   if ((isApi && !isPublicRoute(req)) || isPrivatePage(req)) {
     await auth.protect()
   }
 })
+
+export default function middleware(req: NextRequest, event: NextFetchEvent) {
+  // Health checks must never depend on Clerk availability.
+  if (req.nextUrl.pathname === "/api/health") {
+    return NextResponse.next()
+  }
+  return clerkHandler(req, event)
+}
 
 export const config = {
   matcher: [
