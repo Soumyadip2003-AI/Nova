@@ -7,6 +7,8 @@ test.describe("Nova core E2E flows", () => {
     const health = await request.get("/api/health");
     expect(health.status()).toBe(200);
     expect(health.headers()["cache-control"]).toContain("no-store");
+    expect(health.headers()["x-content-type-options"]).toBe("nosniff");
+    expect(health.headers()["x-frame-options"]).toBe("SAMEORIGIN");
     const body = await health.json();
     expect(body.status).toBe("ok");
     expect(body.checks.database).toBe(true);
@@ -15,6 +17,7 @@ test.describe("Nova core E2E flows", () => {
       "/api/diagnostics",
       "/api/debug-subscription",
       "/api/test-usage",
+      "/api/cleanup-thinking",
     ]) {
       const res = await request.get(debugRoute);
       expect(res.status(), `${debugRoute} must be disabled`).toBe(404);
