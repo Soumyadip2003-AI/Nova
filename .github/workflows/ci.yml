@@ -14,6 +14,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  rust-core:
+    name: Rust Core (cargo test + clippy + wasm32)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain with clippy and wasm32 target
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
+          rustup default stable
+
+      - name: Test, lint, and check wasm32 target for nova-core
+        working-directory: rust/nova-core
+        run: |
+          cargo test --all-targets
+          cargo clippy --all-targets -- -D warnings
+          cargo check --target wasm32-unknown-unknown --release
+
   verify:
     name: Verify (Lint, Typecheck, Tests, Migrations, Build, E2E)
     runs-on: ubuntu-latest

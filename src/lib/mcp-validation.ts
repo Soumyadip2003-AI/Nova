@@ -1,3 +1,5 @@
+import { getNovaRustBridge } from "@/lib/rust-core/bridge";
+
 export type McpTransportValue = "STREAMABLE_HTTP" | "SSE";
 
 export const MAX_PROJECT_MCP_SERVERS = 5;
@@ -148,6 +150,8 @@ function isBlockedIpv6Hextets(hextets: number[]): boolean {
  * CGNAT, metadata, transition-tunnel, multicast, or otherwise non-public.
  */
 export function isBlockedIpAddress(ip: string): boolean {
+  const rust = getNovaRustBridge();
+  if (rust) return rust.isBlockedIpAddress(ip);
   const cleaned = ip.replace(/^\[|\]$/g, "").trim().toLowerCase();
   if (!cleaned) return true;
 
@@ -207,6 +211,8 @@ function isBlockedMcpHostname(rawHostname: string): boolean {
 export function validateMcpServerUrl(
   raw: string,
 ): { ok: true; url: string } | { ok: false; error: string } {
+  const rust = getNovaRustBridge();
+  if (rust) return rust.validateMcpServerUrl(raw);
   const trimmed = raw.trim();
   if (!trimmed) {
     return { ok: false, error: "MCP server URL is required." };
@@ -294,6 +300,8 @@ export function validateMcpServerUrl(
  * for tool naming across OpenAI, Anthropic, and Gemini schemas.
  */
 export function sanitizeMcpServerName(name: string): string {
+  const rust = getNovaRustBridge();
+  if (rust) return rust.sanitizeMcpServerName(name);
   const slug = name
     .toLowerCase()
     .trim()
@@ -322,6 +330,8 @@ function hasInvalidHeaderChars(value: string): boolean {
 export function parseAuthHeaderInput(
   raw: string,
 ): { ok: true; headers: Record<string, string> } | { ok: false; error: string } {
+  const rust = getNovaRustBridge();
+  if (rust) return rust.parseAuthHeaderInput(raw);
   if (hasInvalidHeaderChars(raw)) {
     return {
       ok: false,
@@ -487,6 +497,8 @@ export function sanitizeMcpToolName(
   rawToolName: string,
   usedNames?: Set<string>,
 ): string {
+  const rust = getNovaRustBridge();
+  if (rust) return rust.sanitizeMcpToolName(serverSlug, rawToolName, usedNames);
   const cleanServer = sanitizeMcpServerName(serverSlug);
   const cleanTool =
     rawToolName
@@ -530,6 +542,8 @@ export function sanitizeMcpToolName(
  * (>= 8 chars) for secret scrubbing in error messages and logs.
  */
 export function collectHeaderSecrets(headers?: Record<string, string>): string[] {
+  const rust = getNovaRustBridge();
+  if (rust) return rust.collectHeaderSecrets(headers);
   if (!headers) return [];
   const secrets = new Set<string>();
   for (const [key, val] of Object.entries(headers)) {
@@ -552,6 +566,8 @@ export function truncateMcpOutput(
   raw: string,
   maxChars: number = MAX_MCP_TOOL_OUTPUT_CHARS,
 ): string {
+  const rust = getNovaRustBridge();
+  if (rust) return rust.truncateMcpOutput(raw, maxChars);
   if (raw.length <= maxChars) return raw;
   const marker = "\n...[truncated]";
   const budget = Math.max(0, maxChars - marker.length);

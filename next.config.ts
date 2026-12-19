@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/**": ["./src/lib/rust-core/pkg/**"],
+  },
   serverExternalPackages: [
     "@opentelemetry/auto-instrumentations-node",
     "@opentelemetry/instrumentation",

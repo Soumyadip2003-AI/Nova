@@ -1,3 +1,5 @@
+import { getNovaRustBridge } from "@/lib/rust-core/bridge";
+
 export type DiffLine = {
     type: "context" | "add" | "remove";
     text: string;
@@ -10,6 +12,8 @@ export type DiffLine = {
  * Nova Fragment versions without adding an external dependency.
  */
 export function diffLines(before: string, after: string): DiffLine[] {
+    const rust = getNovaRustBridge();
+    if (rust) return rust.diffLines(before, after);
     if (before === after) {
         if (!after) return [];
         return after.split("\n").map((text, idx) => ({

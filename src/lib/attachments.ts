@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getNovaRustBridge } from "@/lib/rust-core/bridge";
 
 /* Design references a user sends with a message: files uploaded to the
    private Blob store, and links. Screen recordings never reach the server as
@@ -30,6 +31,8 @@ export type FileKind = "image" | "recording" | "pdf" | "text" | "unsupported";
 
 /** What Nova can do with a file the user picked, from its type and name. */
 export function fileKind(type: string, name: string): FileKind {
+    const rust = getNovaRustBridge();
+    if (rust) return rust.fileKind(type, name);
     const ext = name.toLowerCase().split(".").pop() ?? "";
     if (IMAGE_TYPES.has(type) || ["png", "jpg", "jpeg", "webp", "gif", "svg"].includes(ext)) return "image";
     if (type.startsWith("video/") || ["mp4", "mov", "webm", "m4v"].includes(ext)) return "recording";
@@ -40,6 +43,8 @@ export function fileKind(type: string, name: string): FileKind {
 
 /** The type to upload a file as; code files often have no browser type. */
 export function uploadType(kind: FileKind, type: string, name: string): string {
+    const rust = getNovaRustBridge();
+    if (rust) return rust.uploadType(kind, type, name);
     if (kind === "pdf") return "application/pdf";
     if (kind === "text") return type.startsWith("text/") || type === "application/json" ? type : "text/plain";
     if (kind === "image" && !type) return name.toLowerCase().endsWith(".svg") ? "image/svg+xml" : "image/png";
@@ -67,6 +72,8 @@ export type LinkAttachment = z.infer<typeof linkAttachment>;
 
 /** A link Nova may fetch: http(s) on the default port, no credentials, not a bare internal host. */
 export function isFetchableUrl(raw: string): boolean {
+    const rust = getNovaRustBridge();
+    if (rust) return rust.isFetchableUrl(raw);
     let url: URL;
     try { url = new URL(raw); } catch { return false; }
     if (url.protocol !== "https:" && url.protocol !== "http:") return false;

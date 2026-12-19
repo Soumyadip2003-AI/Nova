@@ -1,4 +1,5 @@
 import { isEnvFilePath } from "@/lib/env-filter";
+import { getNovaRustBridge } from "@/lib/rust-core/bridge";
 
 export const GITHUB_REPO_NAME_REGEX = /^[a-zA-Z0-9._-]+$/;
 export const GITHUB_REPO_FULL_NAME_REGEX = /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/;
@@ -44,6 +45,8 @@ const BINARY_EXTENSIONS = new Set([
  * Scrubs explicit secret strings and common GitHub / Bearer token patterns from error messages.
  */
 export function redactSecretTokens(message: string, secrets: string[] = []): string {
+    const rust = getNovaRustBridge();
+    if (rust) return rust.redactSecretTokens(message, secrets);
     let out = message;
     const uniqueSecrets = [
         ...new Set(secrets.map((s) => s.trim()).filter((s) => s.length > 0)),
@@ -66,6 +69,8 @@ export function redactSecretTokens(message: string, secrets: string[] = []): str
  * Returns null when the path is unsafe, an `.env*` file, inside an ignored directory, or binary.
  */
 export function normalizeAllowedPullPath(rawPath: string): string | null {
+    const rust = getNovaRustBridge();
+    if (rust) return rust.normalizeAllowedPullPath(rawPath);
     const normalized = rawPath.trim().replace(/^\/+/, "");
     if (!normalized || normalized.includes("\u0000") || normalized.includes("\\")) {
         return null;
@@ -110,6 +115,8 @@ export function normalizeAllowedPullPath(rawPath: string): string | null {
 export function sanitizePulledFiles(
     entries: Array<{ path: string; content: string }>,
 ): { files: Record<string, string>; skipped: number } {
+    const rust = getNovaRustBridge();
+    if (rust) return rust.sanitizePulledFiles(entries);
     const files: Record<string, string> = {};
     let fileCount = 0;
     let skipped = 0;

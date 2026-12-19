@@ -3,6 +3,7 @@ import { resolve, dirname } from "node:path";
 import vm from "node:vm";
 import { createRequire } from "node:module";
 import ts from "typescript";
+import * as rustCore from "../../src/lib/rust-core/index.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const nodeRequire = createRequire(import.meta.url);
@@ -23,6 +24,9 @@ export function loadTs(relPath, mocks = {}, globals = {}) {
   const localRequire = (specifier) => {
     if (Object.prototype.hasOwnProperty.call(mocks, specifier)) {
       return mocks[specifier];
+    }
+    if (specifier === "@/lib/rust-core/index.mjs" || specifier === "./lib/rust-core/index.mjs") {
+      return rustCore;
     }
     if (specifier.startsWith("./") || specifier.startsWith("../")) {
       const target = resolve(dirname(fullPath), specifier);
@@ -62,6 +66,7 @@ export function loadTs(relPath, mocks = {}, globals = {}) {
     console,
     process,
     fetch,
+    __novaRustCore: globalThis.__novaRustCore,
     ...globals,
   });
 
