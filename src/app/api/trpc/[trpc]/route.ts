@@ -3,6 +3,7 @@ import { createTRPCContext } from '@/trpc/init';
 import { appRouter } from '@/trpc/routers/_app';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
 
 const handler = (req: Request) =>
   fetchRequestHandler({

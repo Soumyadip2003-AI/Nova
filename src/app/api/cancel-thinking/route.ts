@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getProjectAccess } from "@/lib/project-access";
 import { cleanupThinkingMessageWithError, ThinkingErrorType } from "@/lib/thinking-helpers";
 import { inngest } from "@/inngest/client";
+import { reportError } from "@/lib/logger";
 
 /**
  * Cancel endpoint for active thinking operations
@@ -78,11 +79,14 @@ export async function POST(request: NextRequest) {
       messageId: thinkingMessage.id
     });
   } catch (error) {
-    console.error("Cancel thinking failed:", error);
+    await reportError("thinking.cancel_failed", error, {
+      service: "inngest",
+      operation: "cancel_thinking",
+    });
     return NextResponse.json(
       {
         success: false,
-        error: error instanceof Error ? error.message : "Unknown error"
+        error: "Failed to cancel build",
       },
       { status: 500 }
     );

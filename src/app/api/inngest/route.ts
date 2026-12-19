@@ -3,6 +3,8 @@ import { inngest } from "../../../inngest/client";
 import { codeAgentFunction  } from "../../../inngest/functions";
 import { cleanupOrphanedThinkingMessages } from "../../../inngest/cleanup-thinking";
 
+export const maxDuration = 300;
+
 export const { GET, POST, PUT } = serve({
   client: inngest,
   functions: [

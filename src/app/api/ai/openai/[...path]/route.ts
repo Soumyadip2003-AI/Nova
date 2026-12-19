@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { chatToResponsesRequest, needsResponsesApi, responsesToChatResponse } from "@/lib/openai-responses";
+import { logger } from "@/lib/logger";
+
+export const maxDuration = 300;
 
 // Pass-through for the build agent's OpenAI calls. agent-kit only reports
 // "unsuccessful status code: 400" and drops OpenAI's error body, so model
@@ -26,11 +29,19 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ pat
         method: "POST",
         headers: { "content-type": "application/json", authorization: auth },
         body: viaResponses ? JSON.stringify(chatToResponsesRequest(chat)) : body,
+        signal: AbortSignal.timeout(240_000),
+        redirect: "error",
     });
     const text = await upstream.text();
 
     if (!upstream.ok) {
-        console.error(`OpenAI ${upstream.status} for model ${chat.model ?? "unknown"}: ${text.slice(0, 2000)}`);
+        logger.error("openai_proxy.upstream_error", {
+            service: "openai",
+            operation: viaResponses ? "responses" : path,
+            status: upstream.status,
+            model: typeof chat.model === "string" ? chat.model : "unknown",
+            detail: text.slice(0, 1000),
+        });
     }
 
     if (viaResponses && upstream.ok) {
