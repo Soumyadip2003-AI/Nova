@@ -1,0 +1,30 @@
+/* tslint:disable */
+/* eslint-disable */
+export const memory: WebAssembly.Memory;
+export const collect_header_secrets_json: (a: number, b: number) => [number, number];
+export const detect_question_or_code_json: (a: number, b: number) => [number, number];
+export const diff_lines_json: (a: number, b: number, c: number, d: number) => [number, number];
+export const file_kind: (a: number, b: number, c: number, d: number) => [number, number];
+export const is_blocked_ip_address: (a: number, b: number) => number;
+export const is_definitely_question: (a: number, b: number) => number;
+export const is_env_file_path: (a: number, b: number) => number;
+export const is_fetchable_url: (a: number, b: number) => number;
+export const is_private_ip: (a: number, b: number) => number;
+export const normalize_allowed_pull_path: (a: number, b: number) => [number, number];
+export const nova_core_version: () => [number, number];
+export const parse_auth_header_input_json: (a: number, b: number) => [number, number];
+export const redact_secret_tokens_json: (a: number, b: number, c: number, d: number) => [number, number];
+export const redact_secrets: (a: number, b: number) => [number, number];
+export const sanitize_mcp_server_name: (a: number, b: number) => [number, number];
+export const sanitize_mcp_tool_name: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+export const sanitize_pulled_files_json: (a: number, b: number) => [number, number];
+export const strip_env_files_json: (a: number, b: number) => [number, number];
+export const summarize_page_json: (a: number, b: number, c: number, d: number) => [number, number];
+export const truncate_mcp_output: (a: number, b: number, c: number) => [number, number];
+export const upload_type: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number];
+export const validate_mcp_server_url_json: (a: number, b: number) => [number, number];
+export const __wbindgen_externrefs: WebAssembly.Table;
+export const __wbindgen_malloc: (a: number, b: number) => number;
+export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
+export const __wbindgen_free: (a: number, b: number, c: number) => void;
+export const __wbindgen_start: () => void;

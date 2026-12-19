@@ -1,3 +1,5 @@
+import { rustRedactSecrets } from "@/lib/rust-core/index.mjs";
+
 export type LogLevel = "info" | "warn" | "error";
 
 export interface LogContext {
@@ -10,21 +12,8 @@ export interface LogContext {
   [key: string]: unknown;
 }
 
-const SECRET_PATTERNS: readonly [RegExp, string][] = [
-  [/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]"],
-  [/\b(sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{12,})\b/g, "[REDACTED_KEY]"],
-  [/\b(gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,})\b/g, "[REDACTED_TOKEN]"],
-  [/\b(AIza[0-9A-Za-z_-]{20,})\b/g, "[REDACTED_KEY]"],
-  [/\b(e2b_[A-Za-z0-9_-]{12,})\b/g, "[REDACTED_KEY]"],
-  [/(postgres(?:ql)?:\/\/[^:\s/]+:)([^@\s]+)(@)/gi, "$1[REDACTED]$3"],
-];
-
 export function redactSecrets(input: string): string {
-  let out = input;
-  for (const [pattern, replacement] of SECRET_PATTERNS) {
-    out = out.replace(pattern, replacement);
-  }
-  return out;
+  return rustRedactSecrets(input);
 }
 
 function sanitizeValue(value: unknown, depth = 0): unknown {
