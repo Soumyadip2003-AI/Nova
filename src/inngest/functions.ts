@@ -7,7 +7,7 @@ import { Sandbox} from "@e2b/code-interpreter"
 import { verifySandbox, browserCheck, repairPrompt, problemFiles, readSandboxFiles } from "./verify";
 import { getSandbox, lastAssistantTextMessageContent } from "./utils";
 import { buildDesignBrief, promptWithBrief } from "./design-brief";
-import { ensureDevServer, installDependencies, writeProjectAssets } from "@/lib/project-files";
+import { ensureDevServer, installDependencies, writeProjectAssets, writeSandboxFiles } from "@/lib/project-files";
 import { restoreSqliteSnapshot, saveSqliteSnapshot } from "@/lib/db-snapshot";
 import { attachmentsSchema } from "@/lib/attachments";
 import { envFileContent, getProjectEnv, projectEnvKeys } from "@/lib/project-env";
@@ -252,37 +252,38 @@ export const codeAgentFunction = inngest.createFunction(
           ? (existingProject.fragment.files as Record<string, string>)
           : null;
 
-        // If there are existing files, load them into the sandbox
+        // Load existing files into the sandbox concurrently, then run DB snapshot,
+        // assets, env injection, and dependency install in parallel.
         if (existingFiles) {
-          for (const [path, content] of Object.entries(existingFiles)) {
-            if (isEnvFilePath(path)) continue;
-            await sandbox.files.write(path, content);
-          }
-          if (existingProject?.fragment?.dbSnapshotPath && projectMeta.backendMode === "SQLITE") {
-            await restoreSqliteSnapshot(sandbox, existingProject.fragment.dbSnapshotPath).catch(() => false);
-          }
+          const safeEntries = Object.entries(existingFiles).filter(([path]) => !isEnvFilePath(path));
+          await writeSandboxFiles(sandbox, safeEntries);
         }
-        // The user's uploaded images, so the app can use them (/uploads/...).
-        await writeProjectAssets(sandbox, event.data.projectId);
 
-        // Inject per-project secrets into .env.local; never break a build if secrets fail.
         let injectedEnv = false;
-        try {
-          const projectEnv = await getProjectEnv(event.data.projectId);
-          if (Object.keys(projectEnv).length > 0) {
-            await sandbox.files.write(".env.local", envFileContent(projectEnv));
-            injectedEnv = true;
-          }
-        } catch (error) {
-          console.error("Failed to inject project environment variables into sandbox:", error);
-        }
+        await Promise.all([
+          existingFiles && existingProject?.fragment?.dbSnapshotPath && projectMeta.backendMode === "SQLITE"
+            ? restoreSqliteSnapshot(sandbox, existingProject.fragment.dbSnapshotPath).catch(() => false)
+            : Promise.resolve(),
+          writeProjectAssets(sandbox, event.data.projectId),
+          (async () => {
+            try {
+              const projectEnv = await getProjectEnv(event.data.projectId);
+              if (Object.keys(projectEnv).length > 0) {
+                await sandbox.files.write(".env.local", envFileContent(projectEnv));
+                injectedEnv = true;
+              }
+            } catch (error) {
+              console.error("Failed to inject project environment variables into sandbox:", error);
+            }
+          })(),
+          existingFiles?.["package.json"]
+            ? installDependencies(sandbox, existingFiles)
+            : Promise.resolve(),
+        ]);
 
-        // A full-stack app saves its package.json; its packages are not in the template.
-        if (existingFiles?.["package.json"]) {
-          await installDependencies(sandbox, existingFiles);
+        // Ensure dev server is up (restart when .env.local was injected so process.env loads it).
+        if (existingFiles?.["package.json"] || injectedEnv) {
           await ensureDevServer(sandbox, 45_000, injectedEnv);
-        } else if (injectedEnv) {
-          await ensureDevServer(sandbox, 45_000, true);
         }
 
         // Complete immediately after sandbox is created
@@ -366,10 +367,13 @@ export const codeAgentFunction = inngest.createFunction(
       )=>{
         const newFiles = await step?.run ("createOrUpdateFiles", async() => {
           const updatedFiles = network.state.data.files ||{};
-          const sandbox= await getSandbox(sandboxId);
-          for(const file of files){
-            await sandbox.files.write(file.path, file.content);
-            updatedFiles[file.path]= file.content;
+          const sandbox = await getSandbox(sandboxId);
+          await writeSandboxFiles(
+            sandbox,
+            files.map((file) => [file.path, file.content]),
+          );
+          for (const file of files) {
+            updatedFiles[file.path] = file.content;
           }
           await appendThinkingLog(thinkingMessage.id, `Wrote ${files.map((f) => f.path).join(", ")}`);
           return updatedFiles;
@@ -390,12 +394,13 @@ export const codeAgentFunction = inngest.createFunction(
       handler: async({files},{step})=> {
         return await step?.run("readFiles", async() => {
           try{
-            const sandbox= await getSandbox(sandboxId);
-            const contents =[];
-            for(const file of files){
-              const content=await sandbox .files.read(file);
-              contents.push({path: file, content});
-            }
+            const sandbox = await getSandbox(sandboxId);
+            const contents = await Promise.all(
+              files.map(async (file) => ({
+                path: file,
+                content: await sandbox.files.read(file),
+              })),
+            );
             await appendThinkingLog(thinkingMessage.id, `Read ${files.join(", ")}`);
             
             
