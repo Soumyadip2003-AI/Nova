@@ -7,14 +7,31 @@ import { Suspense, useCallback, useMemo, useState } from "react";
 import { useTRPC } from "@/trpc/client";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Fragment } from "@/generated/prisma";
+import dynamic from "next/dynamic";
 import { ProjectHeader } from "../components/project-header";
 import { FragmentWeb } from "../components/fragment-web";
-import { PublishDialog } from "../components/publish-dialog";
 import type { PickedElement } from "../components/element-picker";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { EyeIcon, CodeIcon } from "lucide-react";
-import { FileExplorer, type VersionSnapshot } from "@/components/file-explorer";
+import type { VersionSnapshot } from "@/components/file-explorer";
 import { UserControl } from "@/components/user-control";
+
+const FileExplorer = dynamic(
+    () => import("@/components/file-explorer").then((mod) => mod.FileExplorer),
+    {
+        ssr: false,
+        loading: () => (
+            <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                Loading code viewer…
+            </div>
+        ),
+    },
+);
+
+const PublishDialog = dynamic(
+    () => import("../components/publish-dialog").then((mod) => mod.PublishDialog),
+    { ssr: false },
+);
 
 interface Props {
     projectId: string;
@@ -239,7 +256,7 @@ export const ProjectView = ({ projectId }: Props) => {
                             value="code"
                             className="m-0 min-h-0 flex-1 overflow-hidden rounded-2xl bg-card shadow-float data-[state=inactive]:hidden"
                         >
-                            {activeFragment?.files ? (
+                            {tabState === "code" && activeFragment?.files ? (
                                 <FileExplorer
                                     key={activeFragment.id}
                                     files={activeFragment.files as { [path: string]: string }}
@@ -248,13 +265,13 @@ export const ProjectView = ({ projectId }: Props) => {
                                     fragmentId={activeFragment.id}
                                     onSaveFile={isViewer ? undefined : handleSaveFile}
                                 />
-                            ) : (
+                            ) : !activeFragment?.files ? (
                                 <EmptyState
                                     icon={CodeIcon}
                                     title="No code yet"
                                     body="The files Nova writes for your app show up here. You never have to edit them."
                                 />
-                            )}
+                            ) : null}
                         </TabsContent>
                     </Tabs>
                 </ResizablePanel>

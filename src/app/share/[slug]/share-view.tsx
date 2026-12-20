@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import {
@@ -11,10 +12,21 @@ import {
     RefreshCcwIcon,
 } from "lucide-react";
 import { Logo } from "@/components/logo";
-import { FileExplorer } from "@/components/file-explorer";
 import { stripEnvFiles } from "@/lib/env-filter";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+const FileExplorer = dynamic(
+    () => import("@/components/file-explorer").then((mod) => mod.FileExplorer),
+    {
+        ssr: false,
+        loading: () => (
+            <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                Loading code viewer…
+            </div>
+        ),
+    },
+);
 
 export interface ShareFragmentData {
     id: string;
@@ -210,15 +222,15 @@ export function ShareView({ projectName, fragment, previewAlive = true }: ShareV
                         value="code"
                         className="m-0 min-h-0 flex-1 overflow-hidden rounded-2xl bg-card shadow-float data-[state=inactive]:hidden"
                     >
-                        {hasFiles && fragment ? (
+                        {tabState === "code" && hasFiles && fragment ? (
                             <FileExplorer key={fragment.id} files={visibleFiles} />
-                        ) : (
+                        ) : !hasFiles || !fragment ? (
                             <EmptyState
                                 icon={CodeIcon}
                                 title="No code available"
                                 body="This shared project does not have any source files yet."
                             />
-                        )}
+                        ) : null}
                     </TabsContent>
                 </Tabs>
             </main>

@@ -30,7 +30,19 @@ export function appAssets(attachments: Attachment[]): AppAsset[] {
         .map((f) => ({ pathname: f.pathname, path: assetPath(f) }));
 }
 
-/** Copies every image the user uploaded in this project into the sandbox. */
+/** Writes files into an E2B sandbox in bounded concurrent batches instead of sequential RPCs. */
+export async function writeSandboxFiles(
+    sandbox: Sandbox,
+    entries: Array<[string, string]>,
+    concurrency = 10,
+): Promise<void> {
+    for (let i = 0; i < entries.length; i += concurrency) {
+        const batch = entries.slice(i, i + concurrency);
+        await Promise.all(batch.map(([path, content]) => sandbox.files.write(path, content)));
+    }
+}
+
+/** Copies every image the user uploaded in this project into the sandbox concurrently. */
 export async function writeProjectAssets(sandbox: Sandbox, projectId: string): Promise<number> {
     const messages = await prisma.message.findMany({
         where: { projectId, role: "USER", attachments: { not: Prisma.DbNull } },
@@ -41,11 +53,18 @@ export async function writeProjectAssets(sandbox: Sandbox, projectId: string): P
         return parsed.success ? appAssets(parsed.data) : [];
     });
     let written = 0;
-    for (const asset of assets) {
-        const data = await readBlob(asset.pathname).catch(() => null);
-        if (!data) continue;
-        await sandbox.files.write(asset.path, new Blob([new Uint8Array(data)]));
-        written++;
+    const concurrency = 6;
+    for (let i = 0; i < assets.length; i += concurrency) {
+        const batch = assets.slice(i, i + concurrency);
+        const results = await Promise.all(
+            batch.map(async (asset) => {
+                const data = await readBlob(asset.pathname).catch(() => null);
+                if (!data) return false;
+                await sandbox.files.write(asset.path, new Blob([new Uint8Array(data)]));
+                return true;
+            }),
+        );
+        written += results.filter(Boolean).length;
     }
     return written;
 }
@@ -84,10 +103,36 @@ export async function deleteUserUploads(userId: string) {
     } while (cursor);
 }
 
-/** Installs the project's dependencies when it saved its own package.json. */
+/**
+ * Installs the project's dependencies when it saved its own package.json.
+ * Fast-paths when every declared dependency is already present in node_modules,
+ * saving 10–25s on follow-up edits and preview restarts.
+ */
 export async function installDependencies(sandbox: Sandbox, files: Record<string, string>) {
-    if (!files["package.json"]) return;
-    await sandbox.commands.run("npm install --no-audit --no-fund --loglevel=error", { timeoutMs: 240_000 });
+    const rawPkg = files["package.json"];
+    if (!rawPkg) return;
+    try {
+        const parsed = JSON.parse(rawPkg) as {
+            dependencies?: Record<string, string>;
+            devDependencies?: Record<string, string>;
+        };
+        const pkgNames = Object.keys({
+            ...(parsed.dependencies ?? {}),
+            ...(parsed.devDependencies ?? {}),
+        });
+        if (pkgNames.length > 0) {
+            const check = await sandbox.commands.run(
+                `node -e 'const fs=require("fs");const pkgs=JSON.parse(process.argv[1]);process.exit(pkgs.every(p=>fs.existsSync("/home/user/node_modules/"+p+"/package.json"))?0:1)' '${JSON.stringify(pkgNames).replace(/'/g, "'\\''")}'`,
+                { timeoutMs: 8_000 },
+            );
+            if (check.exitCode === 0) return;
+        }
+    } catch {
+        // Malformed package.json or missing packages: fall through to npm install.
+    }
+    await sandbox.commands.run("npm install --prefer-offline --no-audit --no-fund --loglevel=error", {
+        timeoutMs: 240_000,
+    });
 }
 
 export const DEV_SERVER_LOG = "/tmp/next-dev.log";

@@ -141,17 +141,19 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
   };
 
   // Filter out files that were deleted via terminal (e.g. removing a duplicate lib/db.ts)
-  // so stale paths never cause phantom failures on the next repair check.
-  const existingChanged: string[] = [];
-  for (const file of changed) {
-    const clean = file.replace(/^\.?\//, "");
-    try {
-      await sandbox.files.read(clean);
-      existingChanged.push(clean);
-    } catch {
-      // Deleted from sandbox; skip.
-    }
-  }
+  // concurrently so stale paths never cause phantom failures or add serial latency.
+  const checked = await Promise.all(
+    changed.map(async (file) => {
+      const clean = file.replace(/^\.?\//, "");
+      try {
+        await sandbox.files.read(clean);
+        return clean;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const existingChanged = checked.filter((f): f is string => f !== null);
   const activeFiles = existingChanged.length ? existingChanged : changed;
 
   const problems: string[] = [];
@@ -159,18 +161,20 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
   if (dupDb) problems.push(dupDb);
 
   const codeFiles = activeFiles.filter((f) => /\.(tsx?|jsx?)$/.test(f));
-  if (codeFiles.length) {
-    // The sandbox has 2 GB with ~1.2 GB free beside next dev. The cap keeps a
-    // runaway tsc from pushing the dev server out of memory; 320 MB was too
-    // little for the template's 53 components (tsc aborted, checking nothing).
-    const tsc = await run("NODE_OPTIONS=--max-old-space-size=768 npx tsc --noEmit --pretty false -p . 2>&1 | head -300", 90_000);
-    problems.push(...typeErrorsFor(tsc, codeFiles).slice(0, 20));
+  // Run TypeScript check and dev server readiness concurrently to save 4-10s per build.
+  const [tscOutput, server] = await Promise.all([
+    codeFiles.length
+      ? run(
+          "NODE_OPTIONS=--max-old-space-size=768 npx tsc --noEmit --pretty false -p . 2>&1 | head -300",
+          90_000,
+        )
+      : Promise.resolve(""),
+    ensureDevServer(sandbox, 40_000),
+  ]);
+  if (codeFiles.length && tscOutput) {
+    problems.push(...typeErrorsFor(tscOutput, codeFiles).slice(0, 20));
   }
 
-  // The dev server must be up before the app can be judged; if it died, start
-  // it again (its own crash is not a problem in the agent's code to repair).
-  // Budget: this whole check runs in one step, under Vercel's 300s limit.
-  const server = await ensureDevServer(sandbox, 40_000);
   if (server === "down") {
     const log = await run(`tail -c 2000 ${DEV_SERVER_LOG} 2>/dev/null || true`, 10_000);
     problems.push(`The app's server does not start. Its last output: ${stripAnsi(log).replace(/\s+/g, " ").trim().slice(-900) || "(none)"}`);
@@ -198,17 +202,29 @@ export async function verifySandbox(sandboxId: string, changed: string[]): Promi
     }
   }
 
-  // Full-stack apps: each API route the agent wrote must answer GET without a
-  // server error (405 for POST-only routes is fine).
-  for (const route of apiRoutesFor(activeFiles).slice(0, 4)) {
-    // Each route can take 20 seconds; stay inside the step's 300-second limit.
-    if (Date.now() - started > 220_000) break;
-    const out = await run(`curl -s -m 15 -o /tmp/nova-api.txt -w '%{http_code}' http://localhost:3000${route} || true; echo; head -c 400 /tmp/nova-api.txt 2>/dev/null`, 20_000);
-    const [code = "", ...body] = out.trimStart().split("\n");
-    const status = Number(code.trim()) || 0;
-    if (status === 0 || status >= 500) {
-      sawServerFailure = true;
-      problems.push(`GET ${route} ${status ? `returns HTTP ${status}` : "did not respond"}${body.join(" ").trim() ? `: ${stripAnsi(body.join(" ")).replace(/\s+/g, " ").trim().slice(0, 300)}` : ""}`);
+  // Full-stack apps: check up to 4 static API routes concurrently (405 for POST-only routes is fine).
+  if (Date.now() - started <= 220_000) {
+    const apiRoutes = apiRoutesFor(activeFiles).slice(0, 4);
+    const apiIssues = await Promise.all(
+      apiRoutes.map(async (route, idx) => {
+        const tmpFile = `/tmp/nova-api-${idx}.txt`;
+        const out = await run(
+          `curl -s -m 15 -o ${tmpFile} -w '%{http_code}' http://localhost:3000${route} || true; echo; head -c 400 ${tmpFile} 2>/dev/null`,
+          20_000,
+        );
+        const [code = "", ...body] = out.trimStart().split("\n");
+        const status = Number(code.trim()) || 0;
+        if (status === 0 || status >= 500) {
+          return `GET ${route} ${status ? `returns HTTP ${status}` : "did not respond"}${body.join(" ").trim() ? `: ${stripAnsi(body.join(" ")).replace(/\s+/g, " ").trim().slice(0, 300)}` : ""}`;
+        }
+        return null;
+      }),
+    );
+    for (const issue of apiIssues) {
+      if (issue) {
+        sawServerFailure = true;
+        problems.push(issue);
+      }
     }
   }
 
@@ -397,12 +413,17 @@ export function problemFiles(problems: string[], changed: string[] = []): string
 export async function readSandboxFiles(sandboxId: string, paths: string[]): Promise<Record<string, string>> {
   const sandbox = await getSandbox(sandboxId);
   const out: Record<string, string> = {};
-  for (const path of paths) {
-    try {
-      out[path] = (await sandbox.files.read(path)).slice(0, 12_000);
-    } catch {
-      // A file named in an error may not exist; the problem text still guides the fix.
-    }
+  const entries = await Promise.all(
+    paths.map(async (path) => {
+      try {
+        return [path, (await sandbox.files.read(path)).slice(0, 12_000)] as const;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  for (const entry of entries) {
+    if (entry) out[entry[0]] = entry[1];
   }
   return out;
 }
